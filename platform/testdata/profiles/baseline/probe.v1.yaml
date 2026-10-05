@@ -1,0 +1,63 @@
+# Bootstrap profile for a device that has not yet been identified.
+#
+# Every new connection starts here. It is maximally permissive on purpose: it
+# decodes framing, header and the registration/authentication exchange, and
+# records everything else raw. That is enough to learn who the device is and
+# resolve a real profile, and it guarantees an unrecognised device is observed
+# rather than dropped — which is the whole point of the discovery pipeline.
+apiVersion: profile.dashcams.in/v1
+id: baseline/probe
+version: 1
+status: candidate
+match: {}
+
+transport:
+  # Nothing is assumed about the edition; the structural cross-check decides.
+  headerDialect: auto
+  terminalIdWidth: 10
+  bcdTimezone: UTC        # UTC, not a vendor default: an unconverted timestamp
+                          # is obviously unconverted, a wrongly-converted one is
+                          # plausibly correct and therefore far worse.
+  maxBodyLen: 1023
+  subpackage: { key: msgid_total, ttl: 30s, retransmit: false, maxGroups: 2, maxBytes: 32768 }
+  strings: gbk
+  heartbeatInterval: 30s
+  authRequired: false     # identity is unknown by definition at this stage
+
+media:
+  network: tcp
+  port: 1078
+  terminalIdWidth: probe
+  payloadTypes: { 98: h264, 99: h265, 6: g711a, 7: g711u }
+  maxBodyBytes: 950
+  channels: []
+
+messages:
+  replies: {}
+  commands: {}
+
+alarms:
+  statusWord:
+    0: { code: sos, severity: critical }
+
+capabilities:
+  channels: 0
+  codecs: [h264, h265]
+
+sms:
+  commands:
+    set_resolution:      { unsupported: true, reason: device not yet identified }
+    set_server_endpoint: { unsupported: true, reason: device not yet identified }
+    set_codec:           { unsupported: true, reason: device not yet identified }
+    wake:                { unsupported: true, reason: device not yet identified }
+    set_bitrate:         { unsupported: true, reason: device not yet identified }
+    reboot:              { unsupported: true, reason: device not yet identified }
+    query_device_info:   { unsupported: true, reason: device not yet identified }
+    format_storage:      { unsupported: true, reason: device not yet identified }
+    set_cabin_privacy:   { unsupported: true, reason: device not yet identified }
+    capture_snapshot:    { unsupported: true, reason: device not yet identified }
+    query_dms_status:    { unsupported: true, reason: device not yet identified }
+
+# Everything unexplained is recorded AND alerted: on the bootstrap profile, an
+# unknown message is the signal that a new device family has appeared.
+unknownPolicy: record_and_alert

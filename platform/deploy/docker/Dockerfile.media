@@ -1,0 +1,56 @@
+# JT/T 1078 media plane.
+#
+# Separate image from the gateway on purpose. The two planes have opposite
+# resource profiles — the gateway is tens of thousands of idle sockets, the
+# media server is a few saturated ones — so they scale and deploy independently.
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+
+# Manifests first, sources second. This is what makes the dependency download a
+# cached layer: a change to any Go source re-runs only the compile below, not the
+# fetch of every module in the workspace.
+#
+# go.work.sum is copied deliberately. In workspace mode the go command verifies
+# downloads against it as well as against each workspace module's go.sum. Today
+# every sum happens to be reachable through a module go.sum, so the build
+# tolerates its absence — but jt-runtime and jt-media carry no go.sum at all, so
+# that is luck rather than design: the first dependency whose sum lands only in
+# go.work.sum turns a missing file into "missing go.sum entry", reported against
+# the module rather than against the file that was not copied.
+#
+# The go.* glob rather than an explicit go.sum: two of the five modules have
+# none, and naming a file that does not exist fails the COPY outright.
+COPY go.work go.work.sum ./
+COPY jt-protocol/go.* ./jt-protocol/
+COPY jt-runtime/go.* ./jt-runtime/
+COPY jt-gateway/go.* ./jt-gateway/
+COPY jt-media/go.* ./jt-media/
+COPY jt-tools/go.* ./jt-tools/
+RUN go mod download
+
+# All five module trees, because go.work names all five: the workspace is not
+# loadable with any of them missing, whichever binary is being built.
+COPY jt-protocol/ ./jt-protocol/
+COPY jt-runtime/ ./jt-runtime/
+COPY jt-gateway/ ./jt-gateway/
+COPY jt-media/ ./jt-media/
+COPY jt-tools/ ./jt-tools/
+
+ENV CGO_ENABLED=0
+RUN cd jt-media && go build -trimpath -ldflags="-s -w" -o /out/media ./cmd/media
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+# Which commit produced this binary. Without it, "which build is the fleet
+# running" is answered by whoever remembers, and a device fleet reconnecting
+# onto an unexpected build is not recoverable by rolling a tag back. The CI
+# workflow passes it; a local build gets "unknown", which is honest.
+ARG SOURCE_COMMIT=unknown
+LABEL org.opencontainers.image.revision="$SOURCE_COMMIT" \
+      org.opencontainers.image.source="https://github.com/dashcams/platform"
+COPY --from=build /out/media /media
+USER nonroot:nonroot
+
+# 1078 receives device media connections; 8080 serves viewers and /healthz.
+EXPOSE 1078 8080
+ENTRYPOINT ["/media"]

@@ -1,0 +1,305 @@
+# Task runner for the dashcam telematics platform.
+#
+# The repository is a Go workspace of four modules, so every Go command must be
+# run per-module: `go build ./...` from the workspace root does not resolve.
+# These tasks handle that, and are the single entry point for humans and CI
+# alike so the two can never drift.
+#
+#   task                    list available tasks
+#   task check              the full gate: format, vet, lint, race tests, coverage
+#   task test               race tests across all modules
+#   task test-integration   the Postgres and NATS suites, against a throwaway stack
+#   task fuzz               short fuzz run across every fuzz target
+#
+# https://taskfile.dev
+version: "3"
+
+vars:
+  GO_MODULES: jt-protocol jt-runtime jt-gateway jt-media jt-tools
+  # Coverage floors. jt-protocol is pure functions over bytes and has no excuse
+  # for gaps; the service modules carry I/O and are held to a lower bar.
+  COVER_MIN_PROTOCOL: 95
+  COVER_MIN_SERVICE: 80
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  # --- The gate -------------------------------------------------------------
+
+  check:
+    desc: Full quality gate — everything CI runs that needs no Docker
+    # `task test-integration` is deliberately NOT in here. It needs Docker, and a
+    # gate that cannot run on a machine without it would either fail for the
+    # wrong reason or be given a skip — and a skipping gate is the thing this
+    # file exists to avoid. CI runs the integration suites as their own jobs.
+    cmds:
+      - task: fmt-check
+      - task: vet
+      - task: lint
+      - task: tidy-check
+      - task: test
+      - task: cover
+      - task: console
+      - task: terraform
+
+  # --- Build and format -----------------------------------------------------
+
+  build:
+    desc: Build all modules
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: 'cd {{.ITEM}} && { [ -z "$(go list ./... 2>/dev/null)" ] && echo "{{.ITEM}}: no packages yet" || go build ./...; }'
+
+  fmt:
+    desc: Format all Go code
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: cd {{.ITEM}} && gofmt -w .
+
+  fmt-check:
+    desc: Fail if any Go file is unformatted
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: |
+          cd {{.ITEM}}
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "unformatted files in {{.ITEM}}:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+  vet:
+    desc: Run go vet across all modules
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: 'cd {{.ITEM}} && { [ -z "$(go list ./... 2>/dev/null)" ] && echo "{{.ITEM}}: no packages yet" || go vet ./...; }'
+
+  lint:
+    desc: Run golangci-lint across all modules
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: 'cd {{.ITEM}} && { [ -z "$(go list ./... 2>/dev/null)" ] && echo "{{.ITEM}}: no packages yet" || golangci-lint run --config ../.golangci.yml ./...; }'
+
+  console:
+    desc: Typecheck and build the operator console
+    dir: console
+    # The console is part of the gate, not an afterthought. It is the only
+    # consumer of several API shapes, so a change to the gateway's JSON that
+    # nothing here checks would be found by an operator rather than by CI.
+    cmds:
+      - '[ -d node_modules ] || npm ci --no-audit --no-fund'
+      # Next caches build output per-worktree; a stale .next from a concurrent
+      # build surfaces as phantom duplicate-identifier errors that have nothing
+      # to do with the source.
+      - rm -rf .next
+      - npm run typecheck
+      - npm run build
+
+  terraform:
+    desc: Format-check and validate the AWS deployment
+    dir: deploy/aws/terraform
+    # Infrastructure that is never validated is prose. This runs in the same
+    # gate as the Go modules so a config that cannot even initialise is caught
+    # here rather than during an incident.
+    cmds:
+      - cmd: |
+          # Fail rather than skip. A gate that quietly passes when its tool is
+          # absent is worse than no gate: it reports the infrastructure as
+          # validated to anyone who runs `task check` without OpenTofu, which
+          # is exactly the reader most likely to believe it.
+          if ! command -v tofu >/dev/null 2>&1; then
+            echo "tofu is required by this gate; install it (brew install opentofu)" >&2
+            exit 1
+          fi
+          tofu fmt -check -recursive
+          tofu init -backend=false -input=false >/dev/null
+          tofu validate
+
+  tidy:
+    desc: Tidy module dependencies
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: 'cd {{.ITEM}} && go mod tidy'
+
+  tidy-check:
+    desc: Fail if any module's go.mod or go.sum is untidy
+    # `-diff` reports without writing, so this is safe in a gate: it never
+    # produces a change that then has to be committed by hand. An untidy go.mod
+    # keeps dependencies nothing imports inside the build — and therefore inside
+    # the surface govulncheck and Dependabot report on.
+    cmds:
+      - |
+        set -e
+        fail=0
+        for m in {{.GO_MODULES}}; do
+          cd "{{.TASKFILE_DIR}}/$m"
+          if ! go mod tidy -diff > /tmp/tidy-$m.diff 2>&1; then
+            echo "$m: go.mod/go.sum is not tidy — run 'task tidy'"
+            head -40 /tmp/tidy-$m.diff
+            fail=1
+          fi
+        done
+        exit $fail
+
+  # --- Tests ----------------------------------------------------------------
+
+  test:
+    desc: Run unit tests with the race detector
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: 'cd {{.ITEM}} && { [ -z "$(go list ./... 2>/dev/null)" ] && echo "{{.ITEM}}: no packages yet" || go test -race -count=1 ./...; }'
+
+  test-short:
+    desc: Run unit tests without the race detector (fast inner loop)
+    cmds:
+      - for: { var: GO_MODULES }
+        cmd: 'cd {{.ITEM}} && { [ -z "$(go list ./... 2>/dev/null)" ] && echo "{{.ITEM}}: no packages yet" || go test -short -count=1 ./...; }'
+
+  cover:
+    desc: Enforce per-module coverage floors
+    cmds:
+      - |
+        set -e
+        fail=0
+        for m in {{.GO_MODULES}}; do
+          case "$m" in
+            jt-protocol) min={{.COVER_MIN_PROTOCOL}} ;;
+            *)           min={{.COVER_MIN_SERVICE}} ;;
+          esac
+          # No `|| true`. Swallowing the failure meant a module whose tests
+          # were broken produced no profile, got skipped by the floor check
+          # below, and reported a pass.
+          if ! (cd "$m" && go test -coverprofile=/tmp/cover-$m.out -count=1 ./... >/dev/null 2>&1); then
+            echo "$m: tests failed while measuring coverage" >&2
+            fail=1
+            continue
+          fi
+          if [ ! -f "/tmp/cover-$m.out" ]; then
+            echo "$m: no packages with tests yet — skipping"
+            continue
+          fi
+          pct=$(cd "$m" && go tool cover -func=/tmp/cover-$m.out | awk '/^total:/ {gsub("%","",$3); print $3}')
+          [ -z "$pct" ] && pct=0
+          printf '%-14s coverage %6s%%  floor %s%%\n' "$m" "$pct" "$min"
+          awk -v p="$pct" -v m="$min" 'BEGIN { exit (p+0 >= m+0) ? 0 : 1 }' || { echo "  BELOW FLOOR"; fail=1; }
+        done
+        exit $fail
+
+  # --- Fuzzing --------------------------------------------------------------
+  #
+  # Every parser entry point carries a fuzz target. Devices share an APN and can
+  # send anything; a panic in the decoder is a gateway outage for every device
+  # on that node, so "arbitrary bytes never panic" is a hard invariant.
+
+  fuzz:
+    desc: Short fuzz run over every target (CI pull-request budget)
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "30s"}}'
+    cmds:
+      - |
+        set -e
+        for m in {{.GO_MODULES}}; do
+          cd "{{.TASKFILE_DIR}}/$m"
+          for pkg in $(go list ./... 2>/dev/null); do
+            for fn in $(go test -list 'Fuzz.*' "$pkg" 2>/dev/null | grep '^Fuzz' || true); do
+              echo "==> $pkg $fn ({{.FUZZTIME}})"
+              go test -run '^$' -fuzz "^${fn}$" -fuzztime {{.FUZZTIME}} "$pkg"
+            done
+          done
+        done
+
+  fuzz-nightly:
+    desc: Long fuzz run (nightly CI)
+    cmds:
+      - task: fuzz
+        vars: { FUZZTIME: "10m" }
+
+  # --- Local stack ----------------------------------------------------------
+
+  up:
+    desc: Bring up the local stack (postgres, redis, nats, minio, services)
+    cmds:
+      - docker compose up -d --build
+
+  down:
+    desc: Tear down the local stack
+    cmds:
+      - docker compose down -v
+
+  # --- Integration suites ---------------------------------------------------
+  #
+  # There is deliberately no `e2e` task any more. It ran
+  # `go test -tags=e2e ./...` in jt-tools, and NO FILE IN THE REPOSITORY carries
+  # a `//go:build e2e` tag — so it stood up the whole docker stack, executed zero
+  # tests, and exited 0. A task that silently does nothing is worse than no task,
+  # because its green output is read as coverage.
+  #
+  # The real end-to-end tests are the untagged packages jt-gateway/internal/e2e
+  # and jt-media/internal/e2e, which `task test` already runs and which the CI
+  # `e2e` job names explicitly.
+  #
+  # What genuinely needed a stack and had no task at all are the two
+  # `//go:build integration` suites below. They are the platform's only tests of
+  # its only two external dependencies, and until now nothing anywhere passed
+  # `-tags=integration`.
+
+  test-integration:
+    desc: Run the Postgres and NATS integration suites against a throwaway stack
+    # Its own compose project on non-default ports, so this can run while the
+    # development stack is up — which it usually is, because the reason to reach
+    # for these suites is that something in that stack is behaving oddly.
+    cmds:
+      - defer: docker compose -f deploy/ci/docker-compose.integration.yml down -v
+      - docker compose -f deploy/ci/docker-compose.integration.yml up -d --wait
+      - task: test-integration-only
+
+  test-integration-only:
+    desc: Run the integration suites against an already-running stack (see PLATFORM_TEST_DSN, PLATFORM_NATS_URL)
+    vars:
+      # Point at the throwaway stack by default. Override either to run against
+      # something else.
+      DSN: '{{.PLATFORM_TEST_DSN | default "postgres://platform:platform@localhost:55432/platform?sslmode=disable"}}'
+      NATS: '{{.PLATFORM_NATS_URL | default "nats://127.0.0.1:54222"}}'
+    cmds:
+      # Both suites call t.Skip when their environment variable is unset, which
+      # is right on a laptop with no Docker and fatal here: a suite that skipped
+      # everything exits 0 and reports as a pass. So the variables are asserted,
+      # and the run is checked for having actually executed something.
+      - |
+        set -e
+        echo "==> jt-gateway/internal/store  ({{.DSN}})"
+        cd jt-gateway
+        out=$(PLATFORM_TEST_DSN='{{.DSN}}' go test -tags=integration -race -count=1 -v ./internal/store/... 2>&1) || {
+          printf '%s\n' "$out"; exit 1;
+        }
+        ran=$(printf '%s\n' "$out" | grep -c '^=== RUN' || true)
+        skipped=$(printf '%s\n' "$out" | grep -c -- '--- SKIP' || true)
+        if [ "$ran" -eq 0 ] || [ "$ran" -eq "$skipped" ]; then
+          printf '%s\n' "$out" | tail -20
+          echo "store integration suite ran nothing: is Postgres up at {{.DSN}}?" >&2
+          exit 1
+        fi
+        echo "    $ran tests, $skipped skipped"
+      - |
+        set -e
+        echo "==> jt-runtime/bus  ({{.NATS}})"
+        cd jt-runtime
+        out=$(PLATFORM_NATS_URL='{{.NATS}}' go test -tags=integration -race -count=1 -v ./bus/... 2>&1) || {
+          printf '%s\n' "$out"; exit 1;
+        }
+        ran=$(printf '%s\n' "$out" | grep -c '^=== RUN' || true)
+        skipped=$(printf '%s\n' "$out" | grep -c -- '--- SKIP' || true)
+        if [ "$ran" -eq 0 ] || [ "$ran" -eq "$skipped" ]; then
+          printf '%s\n' "$out" | tail -20
+          echo "bus integration suite ran nothing: is a JetStream broker up at {{.NATS}}?" >&2
+          echo "NOTE: it must be a broker of its own. These tests claim the platform-wide" >&2
+          echo "subjects, and JetStream refuses streams whose subjects overlap, so the" >&2
+          echo "development stack's broker cannot host them once a gateway has connected." >&2
+          exit 1
+        fi
+        echo "    $ran tests, $skipped skipped"

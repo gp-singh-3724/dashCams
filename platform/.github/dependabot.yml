@@ -1,0 +1,89 @@
+# Dependency updates.
+#
+# The workflows pin every action to a commit SHA rather than a tag, which is the
+# right posture — a tag is mutable and a compromised popular action is a
+# compromised build that holds an OIDC token able to push images the fleet runs.
+# The cost of pinning is that nothing ever updates on its own, and a pinned SHA
+# is a frozen vulnerability. This file is the other half of that trade: it opens
+# the pull requests that move those SHAs, with the release notes attached.
+#
+# Grouped rather than one pull request per dependency. Five Go modules plus the
+# console plus the actions produce enough noise ungrouped that the updates stop
+# being read, which is the failure mode that matters — an update nobody reviews
+# is worse than no update, because it carries the appearance of maintenance.
+
+version: 2
+
+updates:
+  # --- GitHub Actions ------------------------------------------------------
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+
+  # --- Go modules ----------------------------------------------------------
+  #
+  # One entry per module: this is a workspace, and Dependabot has no concept of
+  # go.work — it reads a single go.mod per directory. Omitting any of these
+  # leaves that module's dependencies unwatched, which is precisely how
+  # jt-runtime (no go.sum of its own) would be missed.
+  - package-ecosystem: gomod
+    directories:
+      - /jt-protocol
+      - /jt-runtime
+      - /jt-gateway
+      - /jt-media
+      - /jt-tools
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Patch and minor together: these are the ones that should be routine.
+      go-minor-and-patch:
+        update-types: ["minor", "patch"]
+      # Majors separately and deliberately. A major bump of pgx or nats.go is a
+      # behaviour change in the credential store or the event bus, and it needs
+      # the integration suites run against it rather than a rubber stamp.
+      go-major:
+        update-types: ["major"]
+    commit-message:
+      prefix: "deps"
+
+  # --- Console -------------------------------------------------------------
+  - package-ecosystem: npm
+    directory: /console
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: ["minor", "patch"]
+      npm-major:
+        update-types: ["major"]
+    commit-message:
+      prefix: "deps(console)"
+
+  # --- Container base images ----------------------------------------------
+  #
+  # The runtime base is gcr.io/distroless/static-debian12:nonroot, a floating
+  # tag, so it moves on rebuild anyway. What this watches is the golang builder
+  # image, where a pinned 1.26-alpine that stops receiving patches is a
+  # toolchain CVE compiled into every binary the fleet runs.
+  - package-ecosystem: docker
+    directories:
+      - /deploy/docker
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(docker)"

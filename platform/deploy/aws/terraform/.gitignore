@@ -1,0 +1,12 @@
+# Local state and provider plugins. State belongs in a remote backend; a
+# committed state file leaks resource ids and, depending on the resources,
+# secrets.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Variable files routinely hold account-specific values and image URIs.
+*.auto.tfvars
+terraform.tfvars

@@ -1,0 +1,30 @@
+# Docker build context for deploy/docker/* (and docker-compose.yml, which uses the
+# same context).
+#
+# The build context is the workspace root, because go.work names five modules and
+# the workspace is not loadable with any of them missing. Without this file that
+# context also includes the console's Next.js build cache and the whole git
+# history — hundreds of megabytes uploaded to the daemon on every build, for
+# files no stage ever reads.
+
+.git
+.github
+
+# The console is a separate deployment target; no image here builds it.
+console
+
+# Next.js and Node build output, if a console build has been run locally.
+**/node_modules
+**/.next
+
+# Go build and test output.
+**/*.test
+**/testdata/fuzz
+
+# Infrastructure. Terraform's provider cache alone is >500 MB.
+deploy/aws/terraform/.terraform
+deploy/aws/terraform/*.tfstate*
+
+# Local editor and OS noise.
+.DS_Store
+*.swp

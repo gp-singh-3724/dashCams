@@ -1,0 +1,265 @@
+# golangci-lint configuration for the dashcam telematics platform.
+#
+# Three of these linters are load-bearing architecture, not style:
+#
+#   depguard    encodes the module boundaries as build failures. jt-protocol
+#               must stay pure (no I/O, no database, no logging framework) so
+#               it remains fuzzable and reusable by the simulator and the
+#               conformance harness. The gateway and media planes must not
+#               import each other, so the single video specialist's work stays
+#               isolated from the four generalist backend engineers.
+#
+#   exhaustive  makes the protocol abstraction actually hold. When an AIS-140
+#               decoder or a new vendor adds an alarm kind, every switch that
+#               forgot it fails the build instead of silently ignoring it.
+#
+#   forbidigo   bans time.Now outside a clock package, which is what makes the
+#               dispatcher's timeout and retry tests deterministic rather than
+#               flaky. It also bans raw frame logging: packet dumps belong on
+#               disk and in object storage, never in the log pipeline, where
+#               per-GB ingestion pricing would dominate the infrastructure
+#               budget.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # Correctness
+    - errcheck
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - errorlint
+    - nilerr
+    - exhaustive
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - noctx
+    - contextcheck
+    - makezero
+    - reassign
+    - durationcheck
+    - copyloopvar
+
+    # Security
+    - gosec
+
+    # API and idiom
+    - revive
+    - gocritic
+    - unconvert
+    - unparam
+    - wrapcheck
+    - goconst
+    - predeclared
+    - importas
+    - forbidigo
+    - depguard
+
+    # Performance
+    - prealloc
+    - perfsprint
+
+    # Logging and tests
+    - sloglint
+    - thelper
+    - tparallel
+    - testifylint
+
+    # Suppressions
+    #
+    # nolintlint audits the suppressions themselves. Without it a //nolint is a
+    # silent, permanent hole: the two //nolint:exhaustive directives on the
+    # command-encoding switches disable exactly the mechanism this file's header
+    # claims makes "a new vendor alarm kind fails the build" true. Requiring an
+    # explanation does not stop anyone suppressing a linter; it stops them doing
+    # it without saying why, which is what makes the next reader able to judge it.
+    - nolintlint
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # readability of protocol structs beats packing
+
+    exhaustive:
+      # Protocol enums must be handled exhaustively. A default case that
+      # silently swallows an unknown value is how vendor deviations stay
+      # invisible.
+      default-signifies-exhaustive: false
+      check:
+        - switch
+        - map
+
+    wrapcheck:
+      ignore-sigs:
+        - .Err()
+        - .Errorf(
+        - errors.New(
+        - errors.Join(
+        - errors.Unwrap(
+        - fmt.Errorf(
+
+    sloglint:
+      no-mixed-args: true
+      kv-only: false
+      attr-only: true
+      context: scope
+      static-msg: true
+      no-raw-keys: false
+      key-naming-case: snake
+
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^fmt\.Print.*$'
+          msg: "use log/slog; stdout is not a log sink in a service"
+        - pattern: '^log\.(Print|Fatal|Panic).*$'
+          msg: "use log/slog, not the stdlib log package"
+        - pattern: '^time\.Now$'
+          msg: "inject a clock; time.Now outside internal/clock makes timeout and retry tests non-deterministic"
+        - pattern: '^context\.Background$'
+          msg: "propagate the caller's context; Background belongs in main and tests only"
+        - pattern: '^panic$'
+          msg: "protocol input is data, not a programmer error; record a Finding and continue"
+
+    depguard:
+      rules:
+        # jt-protocol is the crown jewels: pure functions over bytes, so that
+        # it can be exhaustively fuzzed and reused everywhere without dragging
+        # in infrastructure.
+        protocol-purity:
+          files:
+            - "**/jt-protocol/**"
+            - "!**/jt-protocol/**/*_test.go"
+          deny:
+            - pkg: "net"
+              desc: "jt-protocol must not perform I/O; parse byte slices instead"
+            - pkg: "net/http"
+              desc: "jt-protocol must not perform I/O"
+            - pkg: "database/sql"
+              desc: "jt-protocol must not touch storage"
+            - pkg: "os"
+              desc: "jt-protocol must not touch the filesystem"
+            - pkg: "log"
+              desc: "jt-protocol must not log; return Findings to the caller"
+            - pkg: "log/slog"
+              desc: "jt-protocol must not log; return Findings to the caller"
+
+        # The media plane is owned by a single specialist. Keeping the two
+        # planes from importing each other is what makes that bus factor
+        # survivable: they communicate over the event bus and canonical types.
+        plane-isolation:
+          files:
+            - "**/jt-gateway/**"
+          deny:
+            - pkg: "github.com/dashcams/platform/jt-media"
+              desc: "the gateway and media planes communicate over NATS and canonical types, never by import"
+
+        media-isolation:
+          files:
+            - "**/jt-media/**"
+          deny:
+            - pkg: "github.com/dashcams/platform/jt-gateway"
+              desc: "the gateway and media planes communicate over NATS and canonical types, never by import"
+
+    revive:
+      rules:
+        - name: exported
+          arguments: ["checkPrivateReceivers", "disableStutteringCheck"]
+        - name: package-comments
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: indent-error-flow
+        - name: var-naming
+        - name: receiver-naming
+        - name: unexported-return
+        - name: time-naming
+        - name: errorf
+
+    # No global excludes. G115 (integer overflow on conversion) used to be
+    # excluded here for the whole workspace on the grounds that "protocol code
+    # converts widths deliberately". That is true of jt-protocol and of nothing
+    # else, and a global exclude also silenced jt-gateway, jt-media and jt-tools.
+    # The exclusion is now path-scoped under `exclusions.rules` below.
+    gosec: {}
+
+    nolintlint:
+      # A bare `//nolint:foo` is indistinguishable from a mistake. The
+      # explanation is the only thing that lets a reviewer tell "the linter is
+      # wrong here, and here is why" from "this was noisy and I silenced it".
+      require-explanation: true
+      # `//nolint` with no linter named disables everything on that line,
+      # including linters nobody was thinking about when they wrote it.
+      require-specific: true
+      # A directive that suppresses nothing is stale: the code moved, the finding
+      # went away, and the hole stayed behind.
+      allow-unused: false
+
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+      disabled-checks:
+        - hugeParam       # protocol structs are passed by value on purpose
+        - rangeValCopy
+
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - std-error-handling
+    rules:
+      # Tests may use context.Background, panic on setup failure, and skip
+      # error wrapping.
+      - path: _test\.go
+        linters:
+          - forbidigo
+          - wrapcheck
+          - gosec
+          - goconst
+          - unparam
+      # Entrypoints legitimately own the root context and the real clock.
+      - path: cmd/.*/main\.go
+        linters:
+          - forbidigo
+
+      # G115 (integer overflow on conversion), scoped to jt-protocol ONLY.
+      #
+      # jt-protocol is a binary codec: `byte(v >> 8)` truncating a uint16 is the
+      # encoding, not a bug, and there are hundreds of them. Everywhere else the
+      # same finding is exactly the bug class worth catching — jt-gateway,
+      # jt-media and jt-tools read attacker-controlled length prefixes off a
+      # socket shared by a fleet on one APN, and an int32 that wraps there is a
+      # slice bound, an allocation size, or a loop count.
+      #
+      # Paths are relative to this config file (golangci-lint v2 resolves them
+      # against the config's directory), so this anchors on the module directory
+      # and holds however the linter is invoked per-module.
+      - path: ^jt-protocol/
+        linters:
+          - gosec
+        text: "G115"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/dashcams/platform

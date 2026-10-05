@@ -1,0 +1,99 @@
+# Nightly deep checks.
+#
+# These are the runs that are too slow for a pull request but too valuable to
+# skip: long fuzzing, which is where a parser bug that survived 20 seconds
+# finally shows itself, and a soak test, which is the only way a goroutine or
+# memory leak becomes visible.
+
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 18 * * *"   # 23:30 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Actions are pinned by commit SHA for the same reason as in ci.yml: a tag is a
+# mutable reference, and this workflow runs unattended on a schedule where a
+# moved tag would go unnoticed for longer.
+
+# A manual dispatch while the scheduled run is still going would otherwise run
+# two 20-minute soaks against the same runner pool for no benefit.
+concurrency:
+  group: nightly-${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: "1.26"
+
+jobs:
+  fuzz:
+    name: long fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: task fuzz-nightly
+      - name: upload crashers
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crashers
+          path: "**/testdata/fuzz/**"
+
+  soak:
+    name: fleet soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+
+      # Two thousand devices for twenty minutes. What this is really testing is
+      # not throughput — the control plane carries almost none — but that
+      # nothing grows without bound over time.
+      - name: soak
+        run: |
+          set -e
+          ulimit -n 65535
+          cd jt-gateway && go build -o /tmp/gateway ./cmd/gateway && cd ..
+          cd jt-tools && go build -o /tmp/simulator ./cmd/simulator && cd ..
+
+          /tmp/gateway -addr 127.0.0.1:17808 -profiles ./testdata/profiles \
+            -log-level warn -stats-interval 60s > /tmp/gateway.log 2>&1 &
+          gw=$!
+          sleep 2
+
+          rss_before=$(ps -o rss= -p $gw | tr -d ' ')
+
+          /tmp/simulator -addr 127.0.0.1:17808 -devices 2000 \
+            -heartbeat 30s -report 10s -ramp 60s -duration 20m -stats 300s \
+            | tee /tmp/sim.log
+
+          rss_after=$(ps -o rss= -p $gw | tr -d ' ')
+          kill $gw 2>/dev/null || true
+
+          echo "gateway RSS: ${rss_before} KB -> ${rss_after} KB"
+
+          # Memory may grow as sessions establish, but not without limit. A
+          # tripling over a steady-state soak means something is leaking.
+          if [ "$rss_after" -gt $(( rss_before * 3 + 200000 )) ]; then
+            echo "gateway memory grew more than expected during soak"
+            exit 1
+          fi
+          if grep -q "panic" /tmp/gateway.log; then
+            echo "gateway panicked during soak"; cat /tmp/gateway.log; exit 1
+          fi
+          grep -q "auth_failures=0" /tmp/sim.log || { echo "authentication failures during soak"; exit 1; }

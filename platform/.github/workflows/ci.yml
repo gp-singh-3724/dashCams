@@ -1,0 +1,463 @@
+# Continuous integration for the dashcam telematics platform.
+#
+# The gate here is the same one a developer runs locally via `task check`, so
+# the two can never drift. Several of these jobs are load-bearing rather than
+# hygiene:
+#
+#   race        — the gateway is thousands of concurrent sessions; a data race
+#                 found in CI is a race not found at 3am during a pilot.
+#   fuzz        — every protocol parser has a fuzz target. Devices share a
+#                 private APN and can send anything; a panic in a decoder takes
+#                 down every session on that node, not just the offending device.
+#   lint        — the config encodes architecture, not style: module boundaries,
+#                 exhaustive enum handling, and the ban on ambient time. A
+#                 failure here usually means a design rule was broken, not a nit.
+#   integration — Postgres and NATS are the platform's only two external
+#                 dependencies, and both suites are behind `//go:build
+#                 integration`. Nothing passed `-tags=integration` until these
+#                 jobs existed, so the store that holds device credentials and
+#                 the bus that carries every event had never been exercised by
+#                 CI at all.
+#
+# EVERY action is pinned to a commit SHA, not a tag. `@v4` is a mutable
+# reference: whoever controls the action repository can move it, and a supply
+# chain attack on a popular action is a supply chain attack on this build, which
+# holds an OIDC token that can push images the fleet will run. Dependabot
+# (.github/dependabot.yml) proposes the SHA bumps.
+#
+# EVERY job carries timeout-minutes. The GitHub default is 360 — six hours of a
+# runner held by a deadlocked test, and six hours before anyone is told.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A superseded run on the same branch is wasted capacity and a confusing status.
+# Never cancel on main: those runs are the record of what was merged.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  GO_VERSION: "1.26"
+  # Pinned rather than floating. The linter config encodes architecture rules;
+  # a new linter release changing a default silently changes the gate.
+  GOLANGCI_VERSION: "v2.12.2"
+
+jobs:
+  build:
+    name: build and vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: task fmt-check
+      - run: task build
+      - run: task vet
+
+  tidy:
+    name: go mod tidy is clean
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      # An untidy go.mod is how a dependency that nothing imports any more stays
+      # in the build — and stays in the vulnerability surface govulncheck and
+      # Dependabot report on. `-diff` reports without writing, so this job never
+      # produces a commit, only a verdict.
+      - name: go mod tidy -diff
+        run: task tidy-check
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # Installed with `go install` rather than golangci-lint-action.
+      #
+      # The action lints ONE module; this workspace has five and the Taskfile
+      # walks them, so the action was only ever being used as an installer — it
+      # ran `--version` and nothing else. `go install` at a pinned version does
+      # that job with checksum verification through the module proxy and one
+      # fewer third-party action holding a token in this workflow.
+      - name: install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${{ env.GOLANGCI_VERSION }}
+      - run: task lint
+
+  test:
+    name: race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: task test
+      - name: coverage floors
+        run: task cover
+
+  # --- The two external dependencies ----------------------------------------
+
+  integration-postgres:
+    name: postgres store (postgis ${{ matrix.postgis }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The version modules/data deploys and docker-compose.yml runs. This
+          # is the one that must pass.
+          - postgis: "16-3.4"
+          # The upgrade target. modules/data's engine_version validation already
+          # permits 17, and migration 0001 issues CREATE EXTENSION postgis, so
+          # the time to find out that a partition or trigger behaves differently
+          # is before the maintenance window, not during it.
+          - postgis: "17-3.5"
+
+    services:
+      postgres:
+        image: postgis/postgis:${{ matrix.postgis }}-alpine
+        env:
+          POSTGRES_USER: platform
+          POSTGRES_PASSWORD: platform
+          POSTGRES_DB: platform
+        ports:
+          - 5432:5432
+        # Without a health check the job races the database's first-boot
+        # initialisation and fails on connection refused roughly half the time,
+        # which is indistinguishable from a real failure.
+        options: >-
+          --health-cmd "pg_isready -U platform -d platform"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      PLATFORM_TEST_DSN: postgres://platform:platform@localhost:5432/platform?sslmode=disable
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+
+      # The suite calls t.Skipf when PLATFORM_TEST_DSN is unset, which is right
+      # for a laptop and catastrophic here: a green job that ran nothing is
+      # worse than no job, because it is reported as coverage. Assert the
+      # database is actually reachable before trusting the result.
+      - name: the database is really there
+        run: |
+          set -e
+          for i in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U platform -d platform >/dev/null 2>&1; then
+              echo "postgres is accepting connections"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "postgres never became ready; the suite would have skipped and reported green" >&2
+          exit 1
+
+      # These are the assertions that cannot be made against a fake: that the
+      # migrations apply, that the location table really partitions, that the
+      # append-only triggers really refuse an UPDATE, and that a geography
+      # column really round-trips a coordinate. The suite creates its own
+      # throwaway schema per run and drops it afterwards.
+      - name: store integration suite
+        run: go test -tags=integration -race -count=1 ./internal/store/...
+        working-directory: jt-gateway
+
+      # A suite that skipped every test exits 0. Re-run listing the tests that
+      # actually ran and fail if the set is empty.
+      - name: assert the suite was not skipped
+        run: |
+          set -e
+          out=$(go test -tags=integration -count=1 -v ./internal/store/... 2>&1)
+          ran=$(printf '%s\n' "$out" | grep -c '^=== RUN' || true)
+          skipped=$(printf '%s\n' "$out" | grep -c -- '--- SKIP' || true)
+          echo "ran=$ran skipped=$skipped"
+          if [ "$ran" -eq 0 ] || [ "$ran" -eq "$skipped" ]; then
+            echo "the integration suite ran nothing — PLATFORM_TEST_DSN was not honoured" >&2
+            printf '%s\n' "$out" | tail -40
+            exit 1
+          fi
+        working-directory: jt-gateway
+
+  integration-nats:
+    name: nats jetstream bus
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      PLATFORM_NATS_URL: nats://127.0.0.1:4222
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+
+      # A broker of this suite's OWN, and that is a hard requirement rather than
+      # tidiness. The tests claim the platform-wide subjects under run-scoped
+      # stream names, and JetStream refuses two streams whose subjects overlap.
+      # A broker that already carries the platform's streams — because a gateway
+      # or media node was pointed at it — cannot host these tests, and the suite
+      # now fails with exactly that message rather than with a raw "subjects
+      # overlap" that reads like a bug in the test. Nothing else in this
+      # workflow touches this container, and it dies with the job.
+      #
+      # Started with `docker run` rather than as a `services:` container on
+      # purpose: the service syntax cannot append server flags, and the nats
+      # image does NOT enable JetStream by default. A broker without JetStream
+      # still accepts connections and still answers pings, so the failure would
+      # arrive at stream creation looking like a code fault.
+      #
+      # The version is pinned to the one modules/bus deploys, so the suite
+      # exercises the server the fleet will actually talk to.
+      - name: start a throwaway JetStream broker
+        run: |
+          docker run -d --name nats-jetstream \
+            -p 4222:4222 -p 8222:8222 \
+            nats:2.10.22-alpine \
+            -js -sd /tmp/jetstream -m 8222
+
+      - name: wait for JetStream, not merely for the process
+        run: |
+          set -e
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8222/healthz >/dev/null 2>&1 \
+               && curl -sf http://127.0.0.1:8222/jsz >/dev/null 2>&1; then
+              echo "broker is up with JetStream enabled"
+              curl -s http://127.0.0.1:8222/jsz | head -20
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "broker never reported JetStream; the suite would have failed at stream creation" >&2
+          docker logs nats-jetstream || true
+          exit 1
+
+      - name: bus integration suite
+        run: go test -tags=integration -race -count=1 ./bus/...
+        working-directory: jt-runtime
+
+      # The suite calls t.Skipf when PLATFORM_NATS_URL is unset, which is right
+      # for a laptop and catastrophic here: a green job that ran nothing gets
+      # reported as coverage. Assert something actually ran.
+      - name: assert the suite was not skipped
+        run: |
+          set -e
+          out=$(go test -tags=integration -count=1 -v ./bus/... 2>&1)
+          ran=$(printf '%s\n' "$out" | grep -c '^=== RUN' || true)
+          skipped=$(printf '%s\n' "$out" | grep -c -- '--- SKIP' || true)
+          echo "ran=$ran skipped=$skipped"
+          if [ "$ran" -eq 0 ] || [ "$ran" -eq "$skipped" ]; then
+            echo "the bus integration suite ran nothing — PLATFORM_NATS_URL was not honoured" >&2
+            printf '%s\n' "$out" | tail -40
+            exit 1
+          fi
+        working-directory: jt-runtime
+
+      - name: broker log on failure
+        if: failure()
+        run: docker logs nats-jetstream || true
+
+  # --- Everything else -------------------------------------------------------
+
+  console:
+    name: console typecheck and build
+    # The console is the only consumer of several gateway API shapes, so a
+    # change to that JSON which nothing here checks would be found by an
+    # operator rather than by CI. It runs as its own job because it needs Node
+    # rather than Go, and it must not be able to hide behind a Go failure.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      # --no-audit here is about install-time noise, not about skipping the
+      # audit: security.yml runs `npm audit` as its own step with a real
+      # threshold, which is the part that was missing.
+      - run: npm ci --no-audit --no-fund
+        working-directory: console
+      - run: npm run typecheck
+        working-directory: console
+      - run: npm run build
+        working-directory: console
+      # NOT RUN: `npm run lint`. The script exists in console/package.json and
+      # cannot execute — neither eslint nor eslint-config-next is a
+      # devDependency and there is no eslint config file, so `next lint` fails
+      # on a missing dependency rather than on a lint finding. Installing them
+      # from this workflow would hide that from the console's own developers.
+      # Fixing it is a console/package.json change, which this workflow's author
+      # does not own. There are also no console tests of any kind.
+
+  terraform:
+    name: terraform validate
+    # Runs as its own job because it needs OpenTofu rather than Go, and must not
+    # be able to hide behind a Go failure.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1
+        with:
+          tofu_version: "1.12.5"
+      - run: tofu fmt -check -recursive
+        working-directory: deploy/aws/terraform
+      - run: tofu init -backend=false -input=false
+        working-directory: deploy/aws/terraform
+      - run: tofu validate
+        working-directory: deploy/aws/terraform
+
+  fuzz:
+    name: fuzz smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # A short budget per target on every pull request; the nightly workflow
+      # runs the long one.
+      - run: task fuzz FUZZTIME=20s
+      - name: upload crashers
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crashers
+          path: "**/testdata/fuzz/**"
+
+  conformance:
+    name: protocol conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+
+      # Every shipped device profile must load, validate and compile. A profile
+      # is configuration that decides how bytes are interpreted, so an invalid
+      # one reaching a device is as damaging as broken code.
+      - name: device profiles compile
+        run: cd jt-protocol && go test -run TestShippedProfiles ./profile/
+
+      # The permanent packet-capture step the program plan requires: replay
+      # every capture in the corpus and assert nothing regressed. Captures are
+      # added as real hardware arrives; until then this guards the corpus
+      # mechanism itself rather than skipping silently.
+      - name: replay captured traffic
+        run: |
+          set -e
+          shopt -s nullglob
+          captures=(testdata/pcap/**/*.bin testdata/pcap/*.bin)
+          if [ ${#captures[@]} -eq 0 ]; then
+            echo "no captures in the corpus yet — nothing to replay"
+            exit 0
+          fi
+          cd jt-tools && go build -o /tmp/jtdump ./cmd/jtdump
+          cd ..
+          for c in "${captures[@]}"; do
+            echo "replaying $c"
+            /tmp/jtdump summary -file "$c"
+          done
+
+  e2e:
+    name: end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+
+      # The gateway's and media plane's e2e suites drive real TCP sockets, so
+      # they catch the integration mistakes unit tests structurally cannot.
+      #
+      # Note these packages carry NO build tag — they are ordinary tests that
+      # `task test` already runs. They are named again here so a failure is
+      # attributed to the socket path rather than lost among five modules'
+      # output.
+      - name: gateway session suite
+        run: cd jt-gateway && go test -race -count=1 ./internal/e2e/
+      - name: media plane suite
+        run: cd jt-media && go test -race -count=1 ./internal/e2e/
+
+      # Then the real binaries against each other: a fleet of simulated devices
+      # registering, authenticating and reporting against a live gateway. This
+      # is the check that would fail if any of the five modules stopped fitting
+      # together.
+      - name: fleet against a live gateway
+        run: |
+          set -e
+          cd jt-gateway && go build -o /tmp/gateway ./cmd/gateway && cd ..
+          cd jt-tools && go build -o /tmp/simulator ./cmd/simulator && cd ..
+
+          /tmp/gateway -addr 127.0.0.1:17808 -profiles ./testdata/profiles \
+            -log-level warn -stats-interval 0 > /tmp/gateway.log 2>&1 &
+          gw=$!
+          sleep 2
+
+          /tmp/simulator -addr 127.0.0.1:17808 -devices 50 \
+            -heartbeat 2s -report 1s -ramp 3s -duration 15s -stats 0 \
+            | tee /tmp/sim.log
+
+          kill $gw 2>/dev/null || true
+
+          # Every device must have authenticated, and nothing may have failed.
+          grep -q "auths=50" /tmp/sim.log || { echo "not all devices authenticated"; cat /tmp/gateway.log; exit 1; }
+          grep -q "auth_failures=0" /tmp/sim.log || { echo "authentication failures"; exit 1; }
+          grep -q "write_errors=0" /tmp/sim.log || { echo "write errors"; exit 1; }
+
+          # A panic in one connection must never reach the node.
+          if grep -q "panic" /tmp/gateway.log; then
+            echo "gateway panicked"; cat /tmp/gateway.log; exit 1
+          fi

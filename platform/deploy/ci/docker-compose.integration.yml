@@ -1,0 +1,65 @@
+# Backing services for the `integration`-tagged Go suites.
+#
+#   task test-integration     brings this up, runs both suites, tears it down
+#
+# WHY THIS IS SEPARATE FROM THE ROOT docker-compose.yml. That file is the local
+# development stack: it runs the gateway and the media plane, and those point at
+# its NATS. The bus integration suite cannot use that broker.
+#
+# The suite claims the platform-wide subjects (evt.>, finding.>, cmd.ack.>) under
+# run-scoped stream names, and JetStream refuses to create a stream whose
+# subjects overlap an existing one. So a broker that already carries the
+# platform's own streams — which the dev stack's broker does, the moment a
+# gateway connects to it — cannot host these tests. The suite detects this and
+# fails with that explanation rather than with a raw "subjects overlap" that
+# reads like a bug in the test, but detecting it is not the same as being able
+# to run. Hence a broker of its own, on its own ports, with its own JetStream
+# store directory.
+#
+# The ports are deliberately NOT the defaults, so this stack and the development
+# stack can run at the same time — which they will, because the reason to run
+# the integration suites is usually that something in the dev stack is behaving
+# oddly.
+
+name: dashcam-integration
+
+services:
+  postgres:
+    # The same image the development stack runs and the same major version
+    # modules/data deploys. Testing the store against a different Postgres than
+    # production runs is how a partitioning or trigger difference reaches a
+    # maintenance window undetected. CI additionally runs the 17-3.5 matrix leg
+    # as the upgrade check.
+    image: postgis/postgis:16-3.4-alpine
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+      POSTGRES_DB: platform
+    ports: ["55432:5432"]
+    # No volume, deliberately. The suite creates a throwaway schema per run and
+    # drops it, but a persistent volume would still carry a half-applied
+    # migration from an interrupted run into the next one — and "the migrations
+    # apply to an empty database" is one of the things being tested.
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.10.22-alpine
+    # Pinned to the version modules/bus deploys, so the suite exercises the
+    # server the fleet's brokers actually run.
+    #
+    # -js is required: without JetStream the server still accepts connections
+    # and still answers /healthz, so the failure arrives at stream creation
+    # looking like a code fault rather than a missing flag.
+    command: ["-js", "-sd", "/tmp/jetstream", "-m", "8222"]
+    ports: ["54222:4222", "58222:8222"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8222/healthz || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

@@ -1,0 +1,10 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Local environment files. The deploy instructions tell operators to put the
+# gateway's bearer token in console/.env.local, so an untracked-by-default rule
+# is the only thing between that and a commit.
+.env*
+!.env.example

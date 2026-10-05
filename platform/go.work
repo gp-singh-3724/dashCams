@@ -1,0 +1,9 @@
+go 1.26.6
+
+use (
+	./jt-gateway
+	./jt-media
+	./jt-protocol
+	./jt-runtime
+	./jt-tools
+)

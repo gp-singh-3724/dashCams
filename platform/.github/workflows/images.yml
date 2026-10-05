@@ -1,0 +1,298 @@
+# Container images.
+#
+# THE GAP THIS CLOSES. Three Dockerfiles have existed under deploy/docker/ and
+# were referenced by nothing in .github/. Meanwhile modules/compute requires
+# `gateway_image` and `media_image` as mandatory variables — URIs that nothing in
+# this repository produced. So the images the fleet runs were built by hand, on
+# somebody's laptop, from an unrecorded commit, and a Dockerfile that stopped
+# building would have been discovered at deploy time.
+#
+# WHAT RUNS WHEN:
+#
+#   every pull request  build all three images, scan them, generate an SBOM.
+#                       Nothing is pushed. This is the "the Dockerfiles still
+#                       build" gate that did not exist.
+#   push to main        additionally push to ECR and sign, but ONLY if the repo
+#                       is configured for it (see the `configured` job). An
+#                       unconfigured repository gets the build and the scan and
+#                       skips the push, rather than failing on a missing secret.
+#
+# Pushing uses OIDC, never a stored access key: a long-lived key that can write
+# to the registry the fleet pulls from is the single credential worth stealing
+# in this repository.
+
+name: images
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # Whether the account-side wiring exists. Split into its own job so the push
+  # steps below carry one readable `if:` instead of a repeated expression, and
+  # so an unconfigured repository says so in the run summary rather than failing
+  # somewhere in the middle of a build.
+  configured:
+    name: publishing configured?
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - id: check
+        run: |
+          if [ -n "${{ vars.ECR_REGISTRY }}" ] && [ -n "${{ vars.AWS_OIDC_ROLE_ARN }}" ] \
+             && [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Publishing to ${{ vars.ECR_REGISTRY }}."
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Not publishing. Images are built and scanned only."
+            echo "To publish, set the repository variables ECR_REGISTRY and AWS_OIDC_ROLE_ARN."
+          fi
+
+  image:
+    name: ${{ matrix.name }} image
+    needs: configured
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+      # OIDC token for the ECR role, and SARIF upload for the vulnerability scan.
+      id-token: write
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gateway
+            dockerfile: deploy/docker/Dockerfile.gateway
+            # The control plane. Pinned by digest in the compute module, which
+            # is why the digest is echoed into the job summary below.
+            deployed: "true"
+          - name: media
+            dockerfile: deploy/docker/Dockerfile.media
+            deployed: "true"
+          - name: tools
+            dockerfile: deploy/docker/Dockerfile.tools
+            # Not deployed by modules/compute; built so a load run or a capture
+            # audit can happen from any machine, and so a break in it is found
+            # here rather than during an incident.
+            deployed: "false"
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: configure AWS credentials
+        if: needs.configured.outputs.publish == 'true'
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: log in to ECR
+        if: needs.configured.outputs.publish == 'true'
+        uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2
+
+      # The build context is the repository root, not deploy/docker: go.work
+      # names five modules and the workspace is not loadable with any of them
+      # missing. .dockerignore at the root keeps the console's Next.js cache and
+      # the git history out of that context.
+      #
+      # Loaded into the local daemon on every run so the scan below has
+      # something to scan even when nothing is pushed. `provenance` and `sbom`
+      # attestations are left off the local load (the docker exporter cannot
+      # carry them) and produced explicitly below instead.
+      - name: build
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: |
+            local/${{ matrix.name }}:${{ github.sha }}
+          # Cache through the Actions cache so a pull request that changes one
+          # Go file does not re-download every module in the workspace.
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          build-args: |
+            SOURCE_COMMIT=${{ github.sha }}
+
+      # The image really runs. A distroless image with a bad ENTRYPOINT builds
+      # perfectly and fails on the first task placement, where the symptom is an
+      # ECS deployment circuit breaker rollback with no application log at all —
+      # the process never got far enough to open its log sink.
+      #
+      # The assertion is that the entrypoint EXECUTED, not what it returned:
+      # Go's flag package exits non-zero on -h, whereas a binary that cannot
+      # exec produces no usage text and an "exec format error" or "no such file
+      # or directory" from the runtime. So the test is on the output, not the
+      # status.
+      - name: the entrypoint execs
+        env:
+          IMAGE: local/${{ matrix.name }}:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "${{ matrix.name }}" in
+            gateway) bin=/gateway ;;
+            media)   bin=/media ;;
+            tools)   bin=/usr/local/bin/jtdump ;;
+          esac
+          out=$(docker run --rm --entrypoint "$bin" "$IMAGE" -h 2>&1 || true)
+          printf '%s\n' "$out" | head -20
+          case "$out" in
+            *"exec format error"*|*"no such file or directory"*|*"permission denied"*)
+              echo "the entrypoint $bin could not be executed" >&2
+              exit 1
+              ;;
+          esac
+          if [ -z "$out" ]; then
+            echo "the entrypoint $bin produced no output at all; it probably did not run" >&2
+            exit 1
+          fi
+          echo "$bin execs"
+
+      # A shell in a runtime image is a shell an attacker who reaches the
+      # process gets too, and modules/compute's health-check decisions are built
+      # on the runtime image not having one (see
+      # gateway_container_health_check_command). Assert the property rather than
+      # trusting the FROM line to stay put.
+      - name: the runtime image has no shell
+        env:
+          IMAGE: local/${{ matrix.name }}:${{ github.sha }}
+        run: |
+          set -uo pipefail
+          if docker run --rm --entrypoint /bin/sh "$IMAGE" -c 'exit 0' >/dev/null 2>&1; then
+            echo "a shell exists in what is supposed to be a distroless image;" >&2
+            echo "modules/compute leaves healthCheck null precisely because there is none" >&2
+            exit 1
+          fi
+          echo "no shell, as expected"
+
+      # CRITICAL and HIGH only, and it blocks. Unlike the infrastructure
+      # misconfiguration scan, an OS or Go-module CVE in a shipped image is not
+      # a judgement call: this image terminates untrusted binary traffic from
+      # every device on the APN, and the devices cannot be patched remotely.
+      #
+      # The base is distroless/static, so in practice a finding here is in the
+      # Go binary's own dependency tree and is fixed by a module bump.
+      - name: trivy image scan
+        uses: aquasecurity/trivy-action@d2a0b60797ff03db6132bd4e2b293f9b37081297 # 0.33.1
+        with:
+          image-ref: local/${{ matrix.name }}:${{ github.sha }}
+          format: sarif
+          output: trivy-${{ matrix.name }}.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: upload scan results
+        uses: github/codeql-action/upload-sarif@f3712979fa5f215279b101dd0a2e3bdfb4353324 # v3
+        with:
+          sarif_file: trivy-${{ matrix.name }}.sarif
+          category: trivy-image-${{ matrix.name }}
+
+      # Fails the build on a fixable CRITICAL or HIGH. Run as a second pass so
+      # the SARIF above is uploaded first — otherwise a failing scan means the
+      # Security tab never learns what failed.
+      - name: fail on fixable critical or high
+        uses: aquasecurity/trivy-action@d2a0b60797ff03db6132bd4e2b293f9b37081297 # 0.33.1
+        with:
+          image-ref: local/${{ matrix.name }}:${{ github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # An SBOM is what makes "is this fleet affected by the CVE published this
+      # morning" answerable without rebuilding anything. Kept as an artefact on
+      # every run, and attached to the image in the registry when publishing.
+      - name: generate SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: local/${{ matrix.name }}:${{ github.sha }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.name }}.spdx.json
+          upload-artifact: false
+
+      - name: upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom-${{ matrix.name }}.spdx.json
+          retention-days: 90
+
+      # --- Publishing ------------------------------------------------------
+
+      - name: push to ECR
+        id: push
+        if: needs.configured.outputs.publish == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          # Both a commit tag and `main`. The commit tag is what a deployment
+          # should pin; `main` exists so a human can find the latest without
+          # looking one up. modules/compute's variable documentation asks for a
+          # DIGEST in production, which is what the summary below prints.
+          tags: |
+            ${{ vars.ECR_REGISTRY }}/${{ matrix.name }}:${{ github.sha }}
+            ${{ vars.ECR_REGISTRY }}/${{ matrix.name }}:main
+          cache-from: type=gha,scope=${{ matrix.name }}
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            SOURCE_COMMIT=${{ github.sha }}
+
+      - name: install cosign
+        if: needs.configured.outputs.publish == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      # Keyless signing against the public transparency log: the signature is
+      # bound to this workflow's OIDC identity, so "this image was built by this
+      # repository's main branch" becomes verifiable rather than assumed. There
+      # is no private key to store or rotate.
+      - name: sign the image
+        if: needs.configured.outputs.publish == 'true'
+        env:
+          COSIGN_EXPERIMENTAL: "1"
+        run: |
+          cosign sign --yes \
+            "${{ vars.ECR_REGISTRY }}/${{ matrix.name }}@${{ steps.push.outputs.digest }}"
+
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.name }} image"
+            echo
+            if [ "${{ needs.configured.outputs.publish }}" = "true" ]; then
+              echo "Pushed and signed."
+              echo
+              echo '```hcl'
+              echo '# Pin this in modules/compute. A tag can be moved; a digest cannot,'
+              echo '# and a fleet reconnecting onto an unexpected build is not recoverable'
+              echo '# by rolling a tag back.'
+              echo '${{ matrix.name }}_image = "${{ vars.ECR_REGISTRY }}/${{ matrix.name }}@${{ steps.push.outputs.digest }}"'
+              echo '```'
+            else
+              echo "Built and scanned; not published."
+              echo "Set the repository variables \`ECR_REGISTRY\` and \`AWS_OIDC_ROLE_ARN\` to publish from main."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,697 @@
+<title>Dashcam India Build Program</title>
+<style>
+:root{
+  --ground:#F6F8FA;
+  --surface:#FFFFFF;
+  --surface-2:#EEF2F6;
+  --ink:#10171F;
+  --ink-2:#3D4C5A;
+  --ink-3:#6B7C8B;
+  --line:#D9E1E8;
+  --line-2:#C3CFD9;
+  --blue:#1D5C8E;
+  --blue-soft:#E4EEF6;
+  --amber:#B26A0C;
+  --amber-soft:#FBF0DF;
+  --green:#2E6B4F;
+  --red:#A33A2E;
+  --shadow:0 1px 2px rgba(16,23,31,.06),0 8px 24px -16px rgba(16,23,31,.28);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ground:#0C1218;
+    --surface:#131C24;
+    --surface-2:#1A252F;
+    --ink:#E4EBF1;
+    --ink-2:#B0BEC9;
+    --ink-3:#8595A3;
+    --line:#25323D;
+    --line-2:#334352;
+    --blue:#63A9DC;
+    --blue-soft:#152936;
+    --amber:#DBA24A;
+    --amber-soft:#2A2113;
+    --green:#5FB08A;
+    --red:#DB7A6C;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -16px rgba(0,0,0,.8);
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0C1218;
+  --surface:#131C24;
+  --surface-2:#1A252F;
+  --ink:#E4EBF1;
+  --ink-2:#B0BEC9;
+  --ink-3:#8595A3;
+  --line:#25323D;
+  --line-2:#334352;
+  --blue:#63A9DC;
+  --blue-soft:#152936;
+  --amber:#DBA24A;
+  --amber-soft:#2A2113;
+  --green:#5FB08A;
+  --red:#DB7A6C;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -16px rgba(0,0,0,.8);
+}
+
+*{box-sizing:border-box}
+body{
+  background:var(--ground);
+  color:var(--ink);
+  font-family:Georgia,"Iowan Old Style","Times New Roman",serif;
+  font-size:16.5px;
+  line-height:1.62;
+  margin:0;
+  -webkit-font-smoothing:antialiased;
+}
+.sans,table,.card,.rail,.metastrip,.chips,.stat,.gantt,.callout .ctitle{
+  font-family:"Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;
+}
+.mono,.code,.eyebrow,.num,th,.eq,.gate-id,.mlabel{
+  font-family:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+}
+
+/* ---------- shell ---------- */
+.shell{max-width:1240px;margin:0 auto;padding:0 24px 96px;display:grid;grid-template-columns:1fr;gap:0}
+@media(min-width:1120px){
+  .shell{grid-template-columns:216px minmax(0,1fr);gap:56px;padding-right:32px}
+}
+main{min-width:0;max-width:820px}
+
+/* ---------- rail ---------- */
+.rail{display:none}
+@media(min-width:1120px){
+  .rail{
+    display:block;position:sticky;top:0;align-self:start;
+    max-height:100vh;overflow-y:auto;padding:40px 0 40px;
+    font-size:12.5px;line-height:1.45;
+  }
+}
+.rail a{
+  display:flex;gap:9px;text-decoration:none;color:var(--ink-3);
+  padding:5px 0;border-left:2px solid transparent;padding-left:11px;margin-left:-13px;
+}
+.rail a:hover{color:var(--ink);border-left-color:var(--blue)}
+.rail a:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:2px}
+.rail .rn{color:var(--line-2);font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:10.5px;padding-top:1px;flex:none;width:16px}
+.rail h4{
+  font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:10px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--line-2);margin:26px 0 8px;font-weight:400;
+}
+.rail h4:first-child{margin-top:0}
+
+/* ---------- header ---------- */
+header{padding:76px 0 40px;border-bottom:1px solid var(--line)}
+.eyebrow{
+  font-size:10.5px;letter-spacing:.19em;text-transform:uppercase;color:var(--blue);
+  font-weight:500;margin:0 0 20px;
+}
+h1{
+  font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;
+  font-size:clamp(34px,5.6vw,52px);line-height:1.03;letter-spacing:-.028em;
+  font-weight:700;margin:0 0 20px;text-wrap:balance;
+}
+.lede{font-size:19.5px;line-height:1.55;color:var(--ink-2);margin:0;max-width:60ch}
+.metastrip{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:1px;
+  background:var(--line);border:1px solid var(--line);margin-top:38px;
+}
+.metastrip div{background:var(--ground);padding:13px 15px}
+.metastrip dt{
+  font-family:ui-monospace,"SF Mono",Menlo,monospace;
+  font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink-3);margin:0 0 5px;
+}
+.metastrip dd{margin:0;font-size:14.5px;font-weight:600;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+
+/* ---------- sections ---------- */
+section{padding:56px 0 8px;border-bottom:1px solid var(--line)}
+section:last-of-type{border-bottom:0}
+h2{
+  font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;
+  font-size:27px;letter-spacing:-.017em;font-weight:700;line-height:1.18;
+  margin:0 0 8px;text-wrap:balance;display:flex;gap:14px;align-items:baseline;
+}
+h2 .num{font-size:12px;color:var(--blue);font-weight:400;letter-spacing:.06em;flex:none}
+h3{
+  font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;
+  font-size:17.5px;font-weight:700;letter-spacing:-.008em;margin:38px 0 10px;
+}
+h4{
+  font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11px;letter-spacing:.13em;
+  text-transform:uppercase;color:var(--ink-3);font-weight:500;margin:26px 0 8px;
+}
+p{margin:0 0 15px;max-width:66ch}
+.sub{color:var(--ink-3);font-size:14.5px;margin:0 0 26px;max-width:62ch;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+ul,ol{margin:0 0 16px;padding-left:20px;max-width:66ch}
+li{margin-bottom:7px}
+strong{font-weight:700;color:var(--ink)}
+a{color:var(--blue)}
+code,.code{
+  background:var(--surface-2);border:1px solid var(--line);border-radius:3px;
+  padding:1px 5px;font-size:.86em;
+}
+
+/* ---------- tables ---------- */
+.tw{overflow-x:auto;margin:22px 0 26px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;line-height:1.45;min-width:520px}
+th{
+  text-align:left;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;
+  color:var(--ink-3);font-weight:500;padding:11px 14px;
+  border-bottom:1px solid var(--line-2);background:var(--surface-2);white-space:nowrap;
+}
+td{padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--ink-2)}
+tbody tr:last-child td{border-bottom:0}
+td:first-child{color:var(--ink);font-weight:600}
+.n{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:12.5px;white-space:nowrap}
+tfoot td{border-top:1px solid var(--line-2);font-weight:700;color:var(--ink);background:var(--surface-2)}
+
+/* ---------- chips ---------- */
+.chip{
+  display:inline-block;font-family:ui-monospace,"SF Mono",Menlo,monospace;
+  font-size:10px;letter-spacing:.07em;padding:2px 7px;border-radius:2px;white-space:nowrap;
+  border:1px solid var(--line-2);color:var(--ink-3);
+}
+.chip.b{background:var(--blue-soft);border-color:transparent;color:var(--blue)}
+.chip.a{background:var(--amber-soft);border-color:transparent;color:var(--amber)}
+.chip.g{background:transparent;border-color:var(--green);color:var(--green)}
+.chip.r{background:transparent;border-color:var(--red);color:var(--red)}
+
+/* ---------- workstream card ---------- */
+.card{
+  background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);
+  padding:22px 24px 18px;margin:0 0 16px;
+}
+.chead{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}
+.chead .wsid{
+  font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11px;color:var(--blue);
+  letter-spacing:.08em;flex:none;
+}
+.chead h3{margin:0;font-size:16.5px}
+.card .meta{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0 14px}
+.card dl{margin:0;display:grid;grid-template-columns:1fr;gap:12px;font-size:13.5px;line-height:1.5}
+@media(min-width:660px){.card dl{grid-template-columns:1fr 1fr;gap:14px 26px}}
+.card dt{
+  font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:9.5px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--ink-3);margin-bottom:4px;
+}
+.card dd{margin:0;color:var(--ink-2)}
+.card dd ul{padding-left:16px;margin:0;max-width:none}
+.card dd li{margin-bottom:4px}
+.card .full{grid-column:1/-1}
+
+/* ---------- callout ---------- */
+.callout{
+  border:1px solid var(--line);border-left:3px solid var(--blue);
+  background:var(--surface);padding:15px 18px;margin:22px 0;font-size:14.5px;line-height:1.55;
+}
+.callout.warn{border-left-color:var(--amber)}
+.callout .ctitle{
+  font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--blue);
+  font-family:ui-monospace,"SF Mono",Menlo,monospace;margin-bottom:6px;
+}
+.callout.warn .ctitle{color:var(--amber)}
+.callout p{margin:0;max-width:none;color:var(--ink-2)}
+.callout p + p{margin-top:9px}
+
+/* ---------- stats ---------- */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin:26px 0 30px}
+.stat{background:var(--surface);padding:17px 18px}
+.stat .v{font-size:25px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.stat .k{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);margin-top:7px}
+
+/* ---------- gantt ---------- */
+.gantt{overflow-x:auto;margin:24px 0 12px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);padding:18px 0 8px}
+.ginner{min-width:660px;padding:0 18px}
+.grow{display:grid;grid-template-columns:150px repeat(30,1fr);align-items:center;gap:0;height:30px}
+.grow .glab{font-size:12px;font-weight:600;padding-right:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gscale{display:grid;grid-template-columns:150px repeat(30,1fr);border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:8px}
+.gscale .mlabel{font-size:9px;color:var(--ink-3);text-align:left;letter-spacing:.02em}
+.gbar{height:15px;border-radius:2px;background:var(--blue);opacity:.88}
+.gbar.soft{background:var(--blue);opacity:.36}
+.gbar.amb{background:var(--amber);opacity:.85}
+.glegend{display:flex;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3);padding:12px 18px 4px;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+.glegend span{display:flex;align-items:center;gap:6px}
+.sw{width:16px;height:9px;border-radius:2px;display:inline-block}
+
+/* ---------- gates ---------- */
+.gates{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);margin:24px 0}
+.gate{background:var(--surface);padding:16px 18px;display:grid;grid-template-columns:64px 1fr;gap:16px;align-items:start}
+.gate-id{font-size:12px;color:var(--amber);letter-spacing:.06em;padding-top:2px}
+.gate .gt{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;font-weight:700;font-size:14.5px;margin-bottom:4px}
+.gate .gd{font-size:13.5px;color:var(--ink-2);font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;line-height:1.5}
+
+footer{padding:44px 0 0;color:var(--ink-3);font-size:13px;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;max-width:66ch}
+hr{border:0;border-top:1px solid var(--line);margin:34px 0}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+</style>
+
+<div class="shell">
+
+<nav class="rail" aria-label="Contents">
+  <h4>Contents</h4>
+  <a href="#s1"><span class="rn">01</span><span>What transfers</span></a>
+  <a href="#s2"><span class="rn">02</span><span>Deal &amp; IP structure</span></a>
+  <a href="#s3"><span class="rn">03</span><span>The ten workstreams</span></a>
+  <a href="#s4"><span class="rn">04</span><span>Timeline &amp; gates</span></a>
+  <a href="#s5"><span class="rn">05</span><span>Team &amp; org</span></a>
+  <a href="#s6"><span class="rn">06</span><span>Budget</span></a>
+  <a href="#s7"><span class="rn">07</span><span>Localisation math</span></a>
+  <a href="#s8"><span class="rn">08</span><span>Risk register</span></a>
+  <a href="#s9"><span class="rn">09</span><span>First 90 days</span></a>
+</nav>
+
+<main>
+
+<header>
+  <p class="eyebrow">Technology transfer program &middot; Planning dossier</p>
+  <h1>Building the dashcam line in India</h1>
+  <p class="lede">End-to-end plan to replicate a three-SKU connected dashcam product — hardware, firmware, edge AI, and cloud — with development, manufacture, and hosting inside India, assuming a fully cooperative Chinese counterpart.</p>
+  <dl class="metastrip">
+    <div><dt>Scope</dt><dd>3 SKUs</dd></div>
+    <div><dt>Horizon</dt><dd>26&ndash;30 months</dd></div>
+    <div><dt>Investment</dt><dd>&#8377;30&ndash;40 Cr</dd></div>
+    <div><dt>Peak team</dt><dd>28&ndash;32</dd></div>
+    <div><dt>Workstreams</dt><dd>10</dd></div>
+    <div><dt>Gates</dt><dd>G1&ndash;G5</dd></div>
+  </dl>
+</header>
+
+<section id="s0">
+  <h2><span class="num">00</span>The shape of it</h2>
+  <p>A cooperative Chinese partner removes the hardest problem — you get schematics, firmware source, ISP tuning data, test specs, and engineers who have already solved the failure modes. It does not remove the other nine problems, and those are where the two and a half years go.</p>
+  <p>Be precise about what "developed in India" can mean. You can own the <strong>schematic, PCB layout, mechanicals, firmware, AI models, cloud platform, test process, and manufacturing</strong>. You cannot own the <strong>SoC, image sensors, LTE module, DRAM, or NAND</strong> — none are fabricated in India, and no Indian electronics company owns them either. That is not a compromise in your plan; it is the industry's baseline. Roughly 30&ndash;40% of unit value can be genuinely Indian, and that is a strong number for this category.</p>
+  <p>Two things must be <em>rebuilt</em> rather than transferred, because a Chinese-tuned version will underperform in India regardless of how good the transfer is: the <strong>driver-monitoring and ADAS models</strong>, and the <strong>thermal design</strong>. Both are covered below as first-class workstreams, not adaptations.</p>
+
+  <div class="stats">
+    <div class="stat"><div class="v">10</div><div class="k">Workstreams</div></div>
+    <div class="stat"><div class="v">30&ndash;40%</div><div class="k">Achievable local value</div></div>
+    <div class="stat"><div class="v">M8</div><div class="k">First India-built unit</div></div>
+    <div class="stat"><div class="v">M20</div><div class="k">Certified &amp; piloting</div></div>
+  </div>
+
+  <div class="callout warn">
+    <div class="ctitle">Read this before negotiating</div>
+    <p>Your counterpart's incentive is India market access they cannot get directly. Government and PSU procurement increasingly excludes Chinese-origin surveillance and telecom equipment, and <strong>Press Note 3 (2020)</strong> requires government approval for FDI from land-bordering countries — which makes a Chinese-equity JV slow, uncertain, and a permanent tender liability.</p>
+    <p>So structure this as a <strong>licence plus royalty with zero Chinese equity</strong>. You get the technology, they get a royalty stream and a market they are otherwise locked out of, and your cap table stays clean enough to bid on government business. This is your single biggest piece of negotiating leverage — use it.</p>
+  </div>
+</section>
+
+<section id="s1">
+  <h2><span class="num">01</span>What actually transfers</h2>
+  <p class="sub">Decompose "the product" into transferable assets before you negotiate. Ask for all of them by name — a vendor who hands you a BOM and a firmware binary has technically complied and given you nothing.</p>
+
+  <div class="tw"><table>
+    <thead><tr><th>Asset</th><th>What it is</th><th>Transfer difficulty</th><th>If you don't get it</th></tr></thead>
+    <tbody>
+      <tr><td>Schematic &amp; PCB</td><td>Full CAD source (Altium/Cadence), not PDFs. Netlist, layer stack, impedance targets, DFM notes</td><td><span class="chip b">Low</span></td><td>12&ndash;18 month redesign from scratch</td></tr>
+      <tr><td>BOM &amp; AVL</td><td>Every part with approved vendor list, second sources, and the reasons parts were chosen</td><td><span class="chip b">Low</span></td><td>You re-qualify every component</td></tr>
+      <tr><td>Mechanical CAD</td><td>3D models, 2D drawings, tolerance stack, material specs, existing mould data</td><td><span class="chip b">Low</span></td><td>Full ID/ME redesign, new tooling</td></tr>
+      <tr><td>Firmware source</td><td>Application layer, build environment, toolchain, Git history, build scripts</td><td><span class="chip a">Medium</span></td><td>The single biggest schedule risk</td></tr>
+      <tr><td>SoC BSP licence</td><td>Kernel, MPP media pipeline, NPU toolchain &mdash; comes from the <em>chip vendor</em>, not your partner</td><td><span class="chip a">Medium</span></td><td>Nothing builds. Non-negotiable</td></tr>
+      <tr><td>ISP tuning package</td><td>Per-sensor image tuning: AE/AWB/gamma/NR/WDR curves. Weeks of specialist work per sensor</td><td><span class="chip a">Medium</span></td><td>Video looks visibly worse. Underrated</td></tr>
+      <tr><td>Protocol &amp; command spec</td><td>Their JT808/1078 extensions, SMS dictionary, alarm codes, config schema</td><td><span class="chip b">Low</span></td><td>Months of packet reverse-engineering</td></tr>
+      <tr><td>Test &amp; QC package</td><td>ICT/FCT specs, jig designs, calibration procedures, reliability test plan, acceptance criteria</td><td><span class="chip a">Medium</span></td><td>You ship untested units and learn in the field</td></tr>
+      <tr><td>AI models &amp; training code</td><td>DMS/ADAS weights, training pipeline, quantisation scripts</td><td><span class="chip r">High</span></td><td>See below &mdash; you need to retrain anyway</td></tr>
+      <tr><td>Server reference</td><td>Their 808/1078 server implementation as a conformance oracle</td><td><span class="chip a">Medium</span></td><td>Slower platform bring-up, not fatal</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>The two things you cannot import</h3>
+  <p><strong>The AI models.</strong> Their DMS is trained on Chinese drivers in Chinese cabs. Indian conditions differ on every axis that matters: facial and skin-tone distribution, turbans and beards, the near-universal presence of sun-visor cloth and dashboard shrines, cabin geometry in Tata and Ashok Leyland trucks versus Chinese ones, and much higher ambient dust. Expect their model to drop 15&ndash;30 percentage points of accuracy in Indian cabins. You will collect Indian data and retrain — treat their weights as a warm start, not a product.</p>
+  <p><strong>The thermal design.</strong> A windshield-mounted unit on a parked truck in Nagpur or Jodhpur in May sits in 75&ndash;85&nbsp;&deg;C ambient behind glass, hotter and for longer than most of China. Their enclosure was validated to a different envelope. Re-run the thermal simulation and re-validate at +85&nbsp;&deg;C — and settle the temperature contradiction in the requirement documents in favour of +85&nbsp;&deg;C while you are at it.</p>
+</section>
+
+<section id="s2">
+  <h2><span class="num">02</span>Deal and IP structure</h2>
+  <p class="sub">Get this wrong and every workstream below inherits the damage. Settle it before a single engineer is hired.</p>
+
+  <div class="tw"><table>
+    <thead><tr><th>Structure</th><th>What it gives you</th><th>Cost</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>Distribution + rebrand</td><td>Product to sell, no technology</td><td>Inventory only</td><td>Fine as a bridge, not this program</td></tr>
+      <tr><td>Licence + royalty <span class="chip g">recommended</span></td><td>Full design package, right to manufacture in India, no Chinese equity</td><td>$150k&ndash;800k up front + 2&ndash;5% or $2&ndash;5/unit</td><td><strong>The right structure.</strong> Clean cap table, tender-eligible</td></tr>
+      <tr><td>Equity JV</td><td>Deeper commitment, shared upside</td><td>Equity + approval risk</td><td>Press Note 3 approval; permanent tender liability</td></tr>
+      <tr><td>Outright IP purchase</td><td>Full ownership, no royalty</td><td>$2M+</td><td>Only worth it above ~200k units/year</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Clauses that decide whether this works</h3>
+  <ul>
+    <li><strong>Territory and exclusivity</strong> — exclusive manufacture and sale rights for India, ideally SAARC. Include a clause preventing them from supplying competing Indian brands directly.</li>
+    <li><strong>Improvement flow-back, both directions</strong> — their future firmware and hardware revisions flow to you for the licence term. Your India-specific improvements (thermal, AI, platform) stay yours.</li>
+    <li><strong>Engineer secondment</strong> — a named number of person-weeks of their engineers in India, and reciprocal access for your team in Shenzhen. Put the count in the contract: <strong>16&ndash;24 person-weeks over the first year</strong> is realistic. This is the highest-value line item in the whole agreement and the first thing that gets quietly dropped.</li>
+    <li><strong>Source escrow with release triggers</strong> — insolvency, EOL notice, sustained support failure, or acquisition by a competitor.</li>
+    <li><strong>Open-source disclosure and indemnity</strong> — a complete third-party component manifest with licences. Chinese firmware in this category routinely ships Linux, BusyBox, FFmpeg, and x264 out of GPL compliance. You cannot inherit that quietly with your name on the product.</li>
+    <li><strong>No hardcoded endpoints</strong> — the clause set from the hosting decision: no fallback server, no phone-home, no debug interfaces, right of rejection on packet-capture evidence.</li>
+    <li><strong>Term and survivability</strong> — minimum 7 years, with perpetual rights to designs already transferred if the agreement ends.</li>
+  </ul>
+
+  <div class="callout">
+    <div class="ctitle">Sequencing</div>
+    <p>Negotiate the <strong>SoC vendor BSP licence in parallel</strong>, directly with Rockchip / SigmaStar / Ambarella. It is a separate agreement, it needs a volume commitment, and it is a common three-month surprise delay. Start it the same week you start the main negotiation.</p>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="num">03</span>The ten workstreams</h2>
+  <p class="sub">Each runs semi-independently with its own lead. Durations assume the transfer package arrives on time; slippage in WS-01 or WS-03 cascades into everything downstream.</p>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-01</span><h3>Hardware design transfer</h3></div>
+    <div class="meta"><span class="chip">M2&ndash;M12</span><span class="chip b">2 hardware EE</span><span class="chip a">Critical path</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Altium source, layer stack, BOM/AVL, DFM report, design review walkthrough, errata list from field returns</dd>
+      <dt>India does</dt><dd>Rebuild the design in your own CAD environment, re-source every part against Indian availability, redo the thermal simulation for +85&nbsp;&deg;C, respin the PCB, bring up three board revisions</dd>
+      <dt>Deliverables</dt><dd>India-controlled design database, EVT boards, thermal report, DFM sign-off with your EMS</dd>
+      <dt>Watch-outs</dt><dd><ul><li>Parts on their AVL with 40-week India lead times</li><li>Undocumented rework wires on production boards</li><li>"Latest" files that are two revisions behind what they actually ship</li></ul></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-02</span><h3>Mechanical, tooling &amp; industrial design</h3></div>
+    <div class="meta"><span class="chip">M4&ndash;M16</span><span class="chip b">1 ME + ID contract</span></div>
+    <dl>
+      <dt>China provides</dt><dd>3D/2D CAD, tolerance stack, material specs, existing mould drawings, IP67 seal design for the rear camera</dd>
+      <dt>India does</dt><dd>Adapt for Indian moulders, revalidate the thermal path (heatsink, vent, potting), source or cut new tooling, qualify the IP67 seal, design bracket variants for Indian truck and bus windshields</dd>
+      <dt>Deliverables</dt><dd>Production tooling (~8 tools per SKU family), first-shot samples, IP67 qualification report</dd>
+      <dt>Watch-outs</dt><dd><ul><li>Tooling is 4&ndash;6 months lead time &mdash; start early or it becomes the critical path</li><li>Chinese moulders may hold the existing tools; buying and shipping them is often cheaper than cutting new</li><li>Indian windshield rake angles differ from Chinese fleet norms</li></ul></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-03</span><h3>Firmware &amp; embedded software</h3></div>
+    <div class="meta"><span class="chip">M2&ndash;M22</span><span class="chip b">4 firmware</span><span class="chip a">Critical path</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Full application source, build environment as a container image, toolchain, Git history, architecture walkthrough, seconded engineer for bring-up</dd>
+      <dt>India does</dt><dd>Take ownership of the build, strip hardcoded endpoints and debug services, implement TLS where possible, rebuild the OTA system against your infrastructure, harden power management for parking mode, add Indian-market features</dd>
+      <dt>Deliverables</dt><dd>Reproducible build pipeline, signed firmware, staged OTA with rollback, security audit clearance</dd>
+      <dt>Watch-outs</dt><dd><ul><li>Chinese-language comments and identifiers throughout &mdash; budget translation time, don't machine-translate the code</li><li>Build environments that only work on one engineer's machine. Demand a container image, not a wiki page</li><li>Hardcoded credentials and telnet backdoors are the norm, not the exception. Audit before you ship, not after</li></ul></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-04</span><h3>Edge AI &mdash; DMS and ADAS</h3></div>
+    <div class="meta"><span class="chip">M4&ndash;M26</span><span class="chip b">2 AI/CV + annotators</span><span class="chip r">Rebuild, not transfer</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Model architecture, training pipeline, quantisation and deployment scripts, alert-logic thresholds, their evaluation methodology</dd>
+      <dt>India does</dt><dd>Collect an Indian dataset &mdash; target <strong>200&ndash;400 hours</strong> of cabin video across truck, bus, and taxi cabins, day and night, spanning driver demographics. Annotate, retrain, quantise for the NPU, tune false-positive rates against real fleet feedback</dd>
+      <dt>Deliverables</dt><dd>India-tuned DMS models, an evaluation set you own, a retraining loop fed by field data</dd>
+      <dt>Watch-outs</dt><dd><ul><li>Data collection needs driver consent and a DPDP-compliant basis from day one &mdash; retrofitting consent is not possible</li><li>False positives destroy adoption faster than missed detections. Tune for precision first</li><li>This is also your <strong>only real technical moat</strong>. Everything else is licensed; the India-tuned model is yours</li></ul></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-05</span><h3>Cloud platform, India-hosted</h3></div>
+    <div class="meta"><span class="chip">M0&ndash;M26</span><span class="chip b">4 backend + 1 media + 2 FE + 1 mobile + 1 DevOps</span><span class="chip a">Starts day one</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Protocol extensions, command dictionary, a reference server for conformance testing, their player SDK</dd>
+      <dt>India does</dt><dd>Build the JT808 gateway, the JT1078 media gateway, event and alarm processing, storage tiering, web console, mobile apps. Host on Indian infrastructure with an M2M private APN so devices never touch the public internet</dd>
+      <dt>Deliverables</dt><dd>Production platform on Indian infrastructure, CERT-In compliant logging, MeitY-empanelled hosting path for government tenders</dd>
+      <dt>Watch-outs</dt><dd><ul><li>The 1078&nbsp;&rarr;&nbsp;WebRTC media gateway is specialist work. Ship HTTP-FLV first, add WebRTC once load is understood</li><li>Telco M2M private APN is a 2&ndash;4 month procurement. Start it in month one</li><li>Design a protocol abstraction layer so AIS-140 devices can join later without a platform rewrite</li></ul></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-06</span><h3>Manufacturing &amp; industrialisation</h3></div>
+    <div class="meta"><span class="chip">M6&ndash;M28</span><span class="chip b">1 NPI + 1 test eng</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Production process documentation, jig designs, ICT/FCT test specs, line layout, yield history and their top failure modes</dd>
+      <dt>India does</dt><dd>Select and qualify an EMS partner, build test jigs, set up camera focus and calibration stations, define the burn-in process, run EVT/DVT/PVT builds, drive first-pass yield above 97%</dd>
+      <dt>Deliverables</dt><dd>Qualified line, test coverage, traceability by IMEI, PVT of ~500 units, MP readiness</dd>
+      <dt>Watch-outs</dt><dd><ul><li>Camera focus and calibration is the slowest station and the most common yield problem. Over-invest in that jig</li><li>Candidate EMS partners: Syrma SGS, Kaynes, VVDN, Dixon, Sahasra, Centum. Pick on camera-module experience, not on price</li><li>Set the IMEI provisioning and key-injection process before PVT, not after</li></ul></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-07</span><h3>Supply chain &amp; component localisation</h3></div>
+    <div class="meta"><span class="chip">M3&ndash;M30</span><span class="chip b">1 sourcing lead</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Vendor introductions, negotiated pricing tiers, second-source qualifications</dd>
+      <dt>India does</dt><dd>Import silicon and modules; localise PCB, plastics, brackets, cable harness, packaging, and all assembly. Model duty and HSN classification, set up bonded warehousing, build 16&ndash;20 weeks of buffer on long-lead parts</dd>
+      <dt>Deliverables</dt><dd>Dual-sourced BOM, landed-cost model, 30&ndash;40% local value content, PMP-aligned duty position</dd>
+      <dt>Watch-outs</dt><dd><ul><li>Get HSN classification opinion in writing early &mdash; it materially changes landed cost</li><li>Duty structure rewards importing components over populated PCBA. Design the import plan around that</li><li>LTE module allocation is the usual shortage. Lock a supply agreement, not a purchase order</li></ul></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-08</span><h3>Certification &amp; regulatory</h3></div>
+    <div class="meta"><span class="chip">M8&ndash;M22</span><span class="chip b">1 compliance lead + consultant</span><span class="chip a">Long lead</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Existing CE/FCC/CCC reports and test data, which reduce but do not replace Indian testing</dd>
+      <dt>India does</dt><dd>File and clear every Indian approval. Sequence: pre-compliance in your own lab, then formal testing, then filing</dd>
+      <dt class="full">Required approvals</dt>
+      <dd class="full"><ul>
+        <li><strong>TEC MTCTE</strong> &mdash; mandatory for the 4G radio. 3&ndash;6 months, &#8377;8&ndash;15L per model. Using a TEC-approved LTE module removes most of the scope</li>
+        <li><strong>WPC ETA</strong> &mdash; the 2.4&nbsp;GHz WiFi, self-declaration route</li>
+        <li><strong>BIS / CRS</strong> &mdash; camera and adapter safety, IS 13252 Part 1</li>
+        <li><strong>AIS-004 Part 3</strong> &mdash; automotive EMC, at ARAI or ICAT</li>
+        <li><strong>MeitY / STQC Essential Requirements</strong> for surveillance cameras &mdash; applicability to vehicle dashcams is genuinely unsettled. Get a written opinion early</li>
+        <li><strong>AIS-140</strong> &mdash; only if you build the VLTD-plus-panic-button variant. Separate device class, separate certification, separate state backend integration</li>
+        <li><strong>DoT M2M registration</strong> for the SIM estate</li>
+      </ul></dd>
+      <dt class="full">Watch-outs</dt>
+      <dd class="full">Certification is the most common cause of a six-month slip, because teams start it after DVT instead of during. Book lab slots before you need them; TEC-designated labs run months of backlog.</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-09</span><h3>Quality, reliability &amp; test infrastructure</h3></div>
+    <div class="meta"><span class="chip">M4&ndash;M24</span><span class="chip b">2 QA/reliability</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Their reliability test plan, acceptance criteria, MTBF data, field failure Pareto</dd>
+      <dt>India does</dt><dd>Build the lab, run the qualification campaign, and add India-specific tests their plan does not cover</dd>
+      <dt>Build in-house</dt><dd><ul><li>Thermal chamber &minus;40 to +150&nbsp;&deg;C</li><li>Humidity and thermal shock</li><li>ISO 7637 transient / load-dump generator</li><li>Image-quality lab: charts, light box, illuminants</li><li>4G shielded box with attenuator</li><li>Bench: scopes, logic analysers, rework</li></ul></dd>
+      <dt>Outsource initially</dt><dd><ul><li>Vibration and mechanical shock</li><li>Formal EMC chamber</li><li>GNSS simulator</li><li>Salt spray and IP67 formal testing</li><li>X-ray inspection for BGA</li></ul></dd>
+      <dt class="full">India-specific tests to add</dt>
+      <dd class="full"><strong>85&nbsp;&deg;C soak for 4 hours with both channels recording</strong> — this single test predicts most Indian field failures. Add SD card endurance to 5,000 write hours, dust ingress on Indian road profiles, and a real-road vibration profile captured from Indian highways rather than a generic standard.</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="chead"><span class="wsid">WS-10</span><h3>Field operations &amp; service network</h3></div>
+    <div class="meta"><span class="chip">M14&ndash;M30</span><span class="chip b">Ops lead + regional techs</span><span class="chip a">The real differentiator</span></div>
+    <dl>
+      <dt>China provides</dt><dd>Installation guides, service manuals, diagnostic tools, spares list</dd>
+      <dt>India does</dt><dd>Build an installer network across your target corridors, train them, create an installation-verification app that proves camera aim and connectivity before the technician leaves, set up an RMA flow and spares depots</dd>
+      <dt>Deliverables</dt><dd>Installer coverage in target states, sub-48-hour RMA turnaround, installation quality above 95% first-time-right</dd>
+      <dt>Watch-outs</dt><dd><ul><li>Bad installation causes more "product failures" than the product does. Photo-verified installation checklists are not optional</li><li>Driver tampering &mdash; lens covered, unit unplugged, SD removed &mdash; needs both alarms and an ops process to act on them</li><li>Cabin cameras attract union resistance. Plan the change management alongside the rollout, not after it</li></ul></dd>
+    </dl>
+  </div>
+</section>
+
+<section id="s4">
+  <h2><span class="num">04</span>Timeline and decision gates</h2>
+  <p class="sub">Thirty months from term sheet to volume production. The platform starts at month zero and is deliberately decoupled from hardware — it must be running against Chinese-built samples long before an India-built board exists.</p>
+
+  <div class="gantt">
+    <div class="ginner">
+      <div class="gscale">
+        <div></div>
+        <div class="mlabel" style="grid-column:2/7">M0</div>
+        <div class="mlabel" style="grid-column:8/13">M6</div>
+        <div class="mlabel" style="grid-column:14/19">M12</div>
+        <div class="mlabel" style="grid-column:20/25">M18</div>
+        <div class="mlabel" style="grid-column:26/31">M24</div>
+      </div>
+      <div class="grow"><div class="glab">Deal &amp; BSP licence</div><div class="gbar amb" style="grid-column:2/6"></div></div>
+      <div class="grow"><div class="glab">WS-05 Platform</div><div class="gbar" style="grid-column:2/29"></div></div>
+      <div class="grow"><div class="glab">WS-01 Hardware</div><div class="gbar" style="grid-column:4/15"></div></div>
+      <div class="grow"><div class="glab">WS-03 Firmware</div><div class="gbar" style="grid-column:4/25"></div></div>
+      <div class="grow"><div class="glab">WS-02 Tooling</div><div class="gbar" style="grid-column:6/19"></div></div>
+      <div class="grow"><div class="glab">WS-04 Edge AI</div><div class="gbar" style="grid-column:6/29"></div></div>
+      <div class="grow"><div class="glab">WS-09 Test lab</div><div class="gbar" style="grid-column:6/27"></div></div>
+      <div class="grow"><div class="glab">WS-07 Supply chain</div><div class="gbar soft" style="grid-column:5/31"></div></div>
+      <div class="grow"><div class="glab">WS-06 Manufacturing</div><div class="gbar" style="grid-column:8/31"></div></div>
+      <div class="grow"><div class="glab">WS-08 Certification</div><div class="gbar amb" style="grid-column:10/25"></div></div>
+      <div class="grow"><div class="glab">WS-10 Field ops</div><div class="gbar soft" style="grid-column:16/31"></div></div>
+      <div class="grow"><div class="glab">Pilot &rarr; ramp</div><div class="gbar amb" style="grid-column:20/31"></div></div>
+    </div>
+    <div class="glegend">
+      <span><i class="sw" style="background:var(--blue)"></i>Development</span>
+      <span><i class="sw" style="background:var(--blue);opacity:.36"></i>Continuous / ramping</span>
+      <span><i class="sw" style="background:var(--amber)"></i>Long lead &amp; external dependency</span>
+    </div>
+  </div>
+
+  <div class="gates">
+    <div class="gate"><div class="gate-id">G1 &middot; M3</div><div><div class="gt">Transfer complete and inventoried</div><div class="gd">Agreement signed, SoC BSP licensed, complete design package received and audited against the asset list in section 01. Nothing missing, nothing two revisions stale. <strong>Do not hire the hardware team before this gate clears.</strong></div></div></div>
+    <div class="gate"><div class="gate-id">G2 &middot; M8</div><div><div class="gt">India-built EVT unit works end to end</div><div class="gd">A board built to your design database boots, records both channels, holds a JT808 session with your Indian gateway, and streams live video to your own console. This is the proof that the transfer was real.</div></div></div>
+    <div class="gate"><div class="gate-id">G3 &middot; M14</div><div><div class="gt">DVT passes environmental qualification</div><div class="gd">Full reliability campaign clear, including the 85&nbsp;&deg;C dual-channel soak. Tooling cut, first shots approved. Certification filings submitted. Design frozen.</div></div></div>
+    <div class="gate"><div class="gate-id">G4 &middot; M20</div><div><div class="gt">Certified, PVT built, pilot running</div><div class="gd">TEC, BIS, WPC and EMC approvals in hand. 500 PVT units built at target yield. 50-vehicle pilot live across at least two states, through one Indian summer. India-tuned DMS beating the transferred baseline on your own evaluation set.</div></div></div>
+    <div class="gate"><div class="gate-id">G5 &middot; M26</div><div><div class="gt">Mass production ramp</div><div class="gd">First-pass yield above 97%, projected annual field failure below 2%, installer network live in target corridors, platform holding target device count with headroom. Commercial launch.</div></div></div>
+  </div>
+
+  <div class="callout warn">
+    <div class="ctitle">Schedule reality</div>
+    <p>The three things that actually slip are <strong>certification</strong> (started too late), <strong>tooling</strong> (ordered too late), and <strong>firmware ownership</strong> (underestimated because "we have the source"). Having source is not having understanding; budget three to four months before your team can confidently modify their firmware, and put a seconded Chinese engineer in your office for the first eight weeks of it.</p>
+  </div>
+</section>
+
+<section id="s5">
+  <h2><span class="num">05</span>Team and hiring sequence</h2>
+  <p class="sub">Hire against gates, not against the org chart. Roughly 28&ndash;32 people at peak, reached in three waves.</p>
+
+  <div class="tw"><table>
+    <thead><tr><th>Role</th><th>Peak</th><th>Hire by</th><th class="n">&#8377;L/yr each</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>Program director</td><td>1</td><td>M0</td><td class="n">45&ndash;60</td><td>Hardware NPI background. Hire first</td></tr>
+      <tr><td>Backend / platform</td><td>4</td><td>M0&ndash;M4</td><td class="n">22&ndash;32</td><td>Gateways, ingest, APIs</td></tr>
+      <tr><td>Video / streaming engineer</td><td>1</td><td>M2</td><td class="n">40&ndash;65</td><td>Specialist. OTT, VC or VMS background</td></tr>
+      <tr><td>Firmware / embedded Linux</td><td>4</td><td>M2&ndash;M8</td><td class="n">25&ndash;38</td><td>At least one with SoC BSP experience</td></tr>
+      <tr><td>Hardware EE</td><td>2</td><td>M3</td><td class="n">22&ndash;35</td><td>After G1 clears, not before</td></tr>
+      <tr><td>Mechanical / ID</td><td>1&nbsp;+&nbsp;contract</td><td>M4</td><td class="n">15&ndash;25</td><td>Tooling experience essential</td></tr>
+      <tr><td>AI / computer vision</td><td>2</td><td>M4</td><td class="n">30&ndash;45</td><td>Edge quantisation, not just training</td></tr>
+      <tr><td>Frontend</td><td>2</td><td>M2</td><td class="n">18&ndash;26</td><td>Map-heavy, real-time UI</td></tr>
+      <tr><td>Mobile</td><td>1</td><td>M6</td><td class="n">18&ndash;26</td><td>Flutter, driver + manager apps</td></tr>
+      <tr><td>DevOps / SRE</td><td>1</td><td>M2</td><td class="n">24&ndash;34</td><td>India hosting, CERT-In logging</td></tr>
+      <tr><td>NPI / test engineering</td><td>2</td><td>M6</td><td class="n">18&ndash;28</td><td>Jigs, yield, EMS interface</td></tr>
+      <tr><td>QA / reliability</td><td>2</td><td>M5</td><td class="n">14&ndash;22</td><td>Runs the lab</td></tr>
+      <tr><td>Compliance / regulatory</td><td>1</td><td>M6</td><td class="n">18&ndash;28</td><td>Plus an external consultant</td></tr>
+      <tr><td>Sourcing / supply chain</td><td>1</td><td>M4</td><td class="n">18&ndash;28</td><td>Electronics import experience</td></tr>
+      <tr><td>Data annotation</td><td>3&ndash;5</td><td>M8</td><td class="n">4&ndash;7</td><td>In-house beats vendors for cabin video</td></tr>
+      <tr><td>Field ops / installers</td><td>Scales</td><td>M14</td><td class="n">&mdash;</td><td>Mostly partner network</td></tr>
+    </tbody>
+  </table></div>
+
+  <p>The two hires that most determine the outcome are the <strong>program director</strong> — someone who has shipped physical electronics at volume, not a software leader learning hardware — and the <strong>firmware lead</strong>, who has to absorb another company's codebase and take real ownership of it. Overpay for both.</p>
+</section>
+
+<section id="s6">
+  <h2><span class="num">06</span>Budget</h2>
+  <p class="sub">Planning estimates for a 30-month program to mass production. Ranges are wide because the transfer fee and tooling position are negotiable and the lab can be owned or rented.</p>
+
+  <h4>One-time and capital</h4>
+  <div class="tw"><table>
+    <thead><tr><th>Item</th><th class="n">Low (&#8377;Cr)</th><th class="n">High (&#8377;Cr)</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td>Technology transfer fee</td><td class="n">1.3</td><td class="n">7.0</td><td>Plus 2&ndash;5% ongoing royalty</td></tr>
+      <tr><td>SoC BSP licence &amp; toolchain</td><td class="n">0.2</td><td class="n">0.6</td><td>Often waived on volume commitment</td></tr>
+      <tr><td>Test &amp; reliability lab</td><td class="n">1.0</td><td class="n">3.0</td><td>Low end outsources vibration, EMC, GNSS sim</td></tr>
+      <tr><td>Injection tooling, 3 SKU families</td><td class="n">1.2</td><td class="n">1.8</td><td>Buying existing Chinese tools can halve this</td></tr>
+      <tr><td>Test jigs &amp; calibration stations</td><td class="n">0.8</td><td class="n">1.2</td><td>Camera focus jig is the expensive one</td></tr>
+      <tr><td>Prototype builds, EVT&ndash;DVT&ndash;PVT</td><td class="n">1.0</td><td class="n">1.8</td><td>3 board spins + 500 PVT units</td></tr>
+      <tr><td>Certification &amp; regulatory</td><td class="n">0.8</td><td class="n">1.5</td><td>All three SKUs, all approvals</td></tr>
+      <tr><td>Legal, IP, travel, secondment</td><td class="n">0.8</td><td class="n">1.5</td><td>Includes China trips and hosting their engineers</td></tr>
+      <tr><td>First production working capital</td><td class="n">3.0</td><td class="n">4.0</td><td>~5,000 units of inventory</td></tr>
+    </tbody>
+    <tfoot><tr><td>Subtotal</td><td class="n">10.1</td><td class="n">22.4</td><td></td></tr></tfoot>
+  </table></div>
+
+  <h4>Operating, 30 months</h4>
+  <div class="tw"><table>
+    <thead><tr><th>Item</th><th class="n">Low (&#8377;Cr)</th><th class="n">High (&#8377;Cr)</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td>Team, fully loaded</td><td class="n">14.0</td><td class="n">20.0</td><td>Ramping from 6 to ~30 people</td></tr>
+      <tr><td>Cloud &amp; infrastructure</td><td class="n">0.8</td><td class="n">1.8</td><td>Rises steeply once video volume starts</td></tr>
+      <tr><td>M2M connectivity &amp; private APN</td><td class="n">0.3</td><td class="n">0.8</td><td>Setup plus pilot-fleet data</td></tr>
+      <tr><td>Facilities &amp; general</td><td class="n">1.2</td><td class="n">2.0</td><td>Office, lab space, utilities</td></tr>
+      <tr><td>Pilot fleet &amp; field trials</td><td class="n">0.4</td><td class="n">0.8</td><td>50 vehicles, 2 states, one summer</td></tr>
+    </tbody>
+    <tfoot><tr><td>Subtotal</td><td class="n">16.7</td><td class="n">25.4</td><td></td></tr></tfoot>
+  </table></div>
+
+  <div class="stats">
+    <div class="stat"><div class="v">&#8377;27 Cr</div><div class="k">Lean case</div></div>
+    <div class="stat"><div class="v">&#8377;48 Cr</div><div class="k">Full case</div></div>
+    <div class="stat"><div class="v">&#8377;30&ndash;40 Cr</div><div class="k">Realistic plan</div></div>
+    <div class="stat"><div class="v">~$4M</div><div class="k">In USD</div></div>
+  </div>
+
+  <p>Two levers move this the most. <strong>Buying the existing Chinese tooling</strong> instead of cutting new saves &#8377;60&ndash;90L and three months. <strong>Renting lab capacity</strong> from ERTL, ARAI, or a commercial test house instead of building your own saves &#8377;1.5&ndash;2 Cr up front but costs you iteration speed — which matters most in exactly the phase where you need it. Own the thermal chamber and the image-quality bench; rent everything else.</p>
+
+  <p>Worth checking against this budget: <strong>PLI for Telecom &amp; Networking Products</strong>, the <strong>SPECS</strong> scheme, <strong>EMC 2.0</strong> cluster benefits, and state electronics policies in Tamil Nadu, Karnataka, Uttar Pradesh and Gujarat. Capital subsidy on tooling and lab equipment is commonly available and rarely claimed by first-time applicants.</p>
+</section>
+
+<section id="s7">
+  <h2><span class="num">07</span>What "made in India" honestly means here</h2>
+  <p class="sub">Indicative BOM for the two-channel 4G AI variant. Useful for setting expectations with investors, tender officers, and yourself.</p>
+
+  <div class="tw"><table>
+    <thead><tr><th>Component</th><th class="n">USD</th><th>India-sourceable?</th></tr></thead>
+    <tbody>
+      <tr><td>SoC with NPU</td><td class="n">8&ndash;12</td><td><span class="chip r">No</span> No domestic fab</td></tr>
+      <tr><td>LTE module</td><td class="n">12&ndash;18</td><td><span class="chip r">No</span> Imported; some local assembly emerging</td></tr>
+      <tr><td>DRAM + NAND</td><td class="n">5&ndash;7</td><td><span class="chip r">No</span></td></tr>
+      <tr><td>Image sensors &times;2</td><td class="n">6&ndash;10</td><td><span class="chip r">No</span></td></tr>
+      <tr><td>PMIC, supercap, passives</td><td class="n">4&ndash;6</td><td><span class="chip a">Partial</span> Passives yes, PMIC no</td></tr>
+      <tr><td>Mic, speaker, codec, IMU</td><td class="n">2</td><td><span class="chip a">Partial</span></td></tr>
+      <tr><td>PCB, 6&ndash;8 layer</td><td class="n">3&ndash;5</td><td><span class="chip g">Yes</span> Indian HDI capacity exists</td></tr>
+      <tr><td>Plastics, lens holder, bracket</td><td class="n">5&ndash;8</td><td><span class="chip g">Yes</span></td></tr>
+      <tr><td>Cable harness &amp; connectors</td><td class="n">3&ndash;5</td><td><span class="chip g">Yes</span></td></tr>
+      <tr><td>Packaging &amp; literature</td><td class="n">1.5</td><td><span class="chip g">Yes</span></td></tr>
+      <tr><td>SMT, assembly, test, labour</td><td class="n">5&ndash;8</td><td><span class="chip g">Yes</span></td></tr>
+    </tbody>
+    <tfoot><tr><td>Total ex-factory</td><td class="n">55&ndash;85</td><td>Local content <strong>28&ndash;38%</strong></td></tr></tfoot>
+  </table></div>
+
+  <p>That 28&ndash;38% is a real, defensible number — comparable to Indian mobile-phone assembly in its early years, and enough to qualify under most public-procurement local-content thresholds. Claiming more than that would not survive an audit.</p>
+  <p>The percentage rises over time in one place only: as Indian OSAT and component ecosystems mature, passives and eventually PMICs localise. The SoC, sensors, and radio will not, and no plan should depend on them doing so.</p>
+</section>
+
+<section id="s8">
+  <h2><span class="num">08</span>Risk register</h2>
+  <p class="sub">Ranked by expected damage, not by probability alone.</p>
+
+  <div class="tw"><table>
+    <thead><tr><th>Risk</th><th>Severity</th><th>Mitigation</th></tr></thead>
+    <tbody>
+      <tr><td>Transfer package is incomplete or stale</td><td><span class="chip r">Critical</span></td><td>Asset-by-asset acceptance checklist at G1. Hold 30&ndash;40% of the transfer fee against verified receipt. Do not hire against a package you have not audited</td></tr>
+      <tr><td>Thermal failure in Indian summer</td><td><span class="chip r">Critical</span></td><td>Redesign thermal path for +85&nbsp;&deg;C. Make the 4-hour dual-channel soak a G3 gate criterion. Run the pilot through a real summer before ramp</td></tr>
+      <tr><td>Firmware ownership never actually transfers</td><td><span class="chip r">Critical</span></td><td>Contract a specific number of secondment weeks. Require reproducible container builds. Gate G2 on your team modifying their firmware unaided</td></tr>
+      <tr><td>Certification slips 4&ndash;6 months</td><td><span class="chip a">High</span></td><td>Start at M8, not after DVT. Book lab slots early. Use a TEC-approved LTE module to shrink scope</td></tr>
+      <tr><td>Hardcoded endpoints breach the India-hosting commitment</td><td><span class="chip a">High</span></td><td>72-hour packet capture on every sample and every firmware build, as a permanent CI step. Contractual right of rejection. Private M2M APN as the structural backstop</td></tr>
+      <tr><td>DMS accuracy collapses in Indian cabins</td><td><span class="chip a">High</span></td><td>Treat as a rebuild from month four. Budget 200&ndash;400 hours of Indian data. Tune for precision over recall</td></tr>
+      <tr><td>Geopolitical disruption of the relationship</td><td><span class="chip a">High</span></td><td>Source escrow with clear triggers. Perpetual rights to transferred designs. Second-source every critical part outside China where possible</td></tr>
+      <tr><td>Tooling lead time becomes the critical path</td><td><span class="chip a">High</span></td><td>Order at M6 against a soft-frozen design. Evaluate buying existing Chinese tools</td></tr>
+      <tr><td>SD card failures in the field</td><td><span class="chip a">High</span></td><td>High-endurance cards only. Promote SD health reporting from "future enhancement" to mandatory. Budget replacement into COGS</td></tr>
+      <tr><td>GPL exposure inherited from their firmware</td><td><span class="chip">Medium</span></td><td>Full component manifest and indemnity in the contract. Independent licence audit before first shipment</td></tr>
+      <tr><td>Parking mode drains vehicle batteries</td><td><span class="chip">Medium</span></td><td>Specify low-voltage cutoff and sleep-current ceiling. Validate on the pilot fleet over long idle periods</td></tr>
+      <tr><td>Installation quality drags product reputation</td><td><span class="chip">Medium</span></td><td>Photo-verified installation app. Certify installers. Measure first-time-right and act on it</td></tr>
+      <tr><td>Driver and union resistance to cabin cameras</td><td><span class="chip">Medium</span></td><td>Privacy toggle as a shipped feature. Driver-facing app showing drivers their own scores. Consent-first data practice</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="s9">
+  <h2><span class="num">09</span>The first 90 days</h2>
+  <p class="sub">Nothing here needs the deal to be signed, and most of it strengthens your position in the negotiation.</p>
+
+  <h4>Weeks 1&ndash;4</h4>
+  <ul>
+    <li>Fix the three requirement documents — resolve the &plus;70&nbsp;/&nbsp;&plus;85&nbsp;&deg;C contradiction, add the DMS alert list with accuracy targets, add certification requirements, add the power budget, add the seven hosting and security clauses, add commercial terms.</li>
+    <li>Draft the <strong>asset-by-asset transfer checklist</strong> from section 01 and make it a contractual annexure. This document is what turns "full support" into something enforceable.</li>
+    <li>Open the SoC vendor conversation for the BSP licence, in parallel and independently.</li>
+    <li>Start the telco M2M private APN procurement — Jio, Airtel and Vi, all three.</li>
+  </ul>
+
+  <h4>Weeks 5&ndash;8</h4>
+  <ul>
+    <li>Hire the <strong>program director</strong> and the first two <strong>backend engineers</strong>.</li>
+    <li>Stand up a JT808 gateway on Indian infrastructure and get real packets from Chinese-built samples flowing into it. You will learn more about their protocol deviations in one week of this than from any specification.</li>
+    <li>Run the <strong>72-hour packet-capture audit</strong> on every candidate sample. Findings here are negotiating leverage as well as engineering data.</li>
+    <li>Engage a regulatory consultant for a written opinion on MeitY/STQC applicability and HSN classification.</li>
+  </ul>
+
+  <h4>Weeks 9&ndash;12</h4>
+  <ul>
+    <li>Close the licence agreement with the transfer checklist annexed and 30&ndash;40% of the fee held against verified delivery.</li>
+    <li>Shortlist three EMS partners and visit their lines. Choose on camera-module experience.</li>
+    <li>Specify the test lab and get quotes; place the long-lead orders (thermal chamber first).</li>
+    <li>Begin the Indian DMS data-collection plan — consent framework, vehicle access, annotation tooling. This has the longest lead time of anything in WS-04 and is routinely started a year late.</li>
+    <li>Apply to the relevant PLI / SPECS / state incentive schemes.</li>
+  </ul>
+
+  <div class="callout">
+    <div class="ctitle">The one thing to get right</div>
+    <p>Everything in this program hinges on <strong>G1</strong>. A transfer that arrives complete, current, and accompanied by engineers who will sit in your office turns a 30-month program into a 24-month one. A transfer that arrives as a folder of PDFs and a firmware binary turns it into a from-scratch development project wearing a licence agreement.</p>
+    <p>Spend the negotiation on the checklist and the secondment weeks, not on the royalty rate.</p>
+  </div>
+</section>
+
+<footer>
+  <p>Figures are planning estimates for scoping and internal decision-making, not quotations. Regulatory requirements — particularly MeitY/STQC applicability to vehicle dashcams, DPDP transfer rules, and HSN classification — are unsettled or evolving and should be confirmed with Indian counsel and a certification consultant before any commitment is made.</p>
+</footer>
+
+</main>
+</div>

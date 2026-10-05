@@ -1,0 +1,183 @@
+# Security scanning.
+#
+# Before this workflow existed the repository had none: no govulncheck, no
+# CodeQL, no dependency scanning, no infrastructure misconfiguration scanning,
+# and `npm ci --no-audit` in the console job. The only thing standing between a
+# known-vulnerable dependency and the fleet was someone happening to read a
+# release note.
+#
+# That matters more here than on a typical service. The gateway terminates
+# untrusted binary traffic from tens of thousands of devices that share one APN
+# and run one firmware build, so a parsing or crypto vulnerability in a
+# dependency is reachable by every device at once, and the devices cannot be
+# patched remotely.
+#
+# Split from ci.yml because these jobs have different permissions
+# (security-events: write for CodeQL), a different cadence (a schedule, so a CVE
+# published after a merge is still found), and different failure semantics: a
+# vulnerability in a dependency is not a reason to block an unrelated pull
+# request from merging, but it IS a reason to raise an alert nobody can close by
+# re-running.
+
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # 04:00 UTC daily. Most of what this finds was published after the code was
+    # merged, so a scan that only runs on change never finds it.
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  GO_VERSION: "1.26"
+
+jobs:
+  govulncheck:
+    name: govulncheck (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [jt-protocol, jt-runtime, jt-gateway, jt-media, jt-tools]
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+
+      # Per module rather than once at the root: this is a Go workspace of five
+      # modules and `./...` from the root resolves nothing. fail-fast is off so
+      # one module's finding does not hide the other four.
+      #
+      # govulncheck rather than a generic dependency scanner, because it reports
+      # only vulnerabilities in code that is actually REACHABLE from this
+      # module's call graph. On a repository with an aws-sdk and a Postgres
+      # driver, the difference between "a CVE exists in a dependency" and "your
+      # code can reach it" is the difference between a triage queue that gets
+      # read and one that does not.
+      - name: install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: scan
+        run: govulncheck ./...
+        working-directory: ${{ matrix.module }}
+
+  codeql:
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+      security-events: write
+      # Required for CodeQL to report on pull requests from forks.
+      actions: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+          - language: javascript-typescript
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: initialize
+        uses: github/codeql-action/init@f3712979fa5f215279b101dd0a2e3bdfb4353324 # v3
+        with:
+          languages: ${{ matrix.language }}
+          # build-mode: none, deliberately. CodeQL's autobuild for Go tries to
+          # build a single module and this is a five-module workspace where
+          # `go build ./...` from the root does not resolve — autobuild would
+          # either fail or, worse, succeed having analysed one module. Source
+          # extraction covers all five without guessing at a build.
+          build-mode: none
+          # security-extended over the default suite: the default query pack
+          # omits several of the taint-tracking queries that matter for a
+          # process reading attacker-controlled bytes off a socket.
+          queries: security-extended
+
+      - name: analyze
+        uses: github/codeql-action/analyze@f3712979fa5f215279b101dd0a2e3bdfb4353324 # v3
+        with:
+          category: /language:${{ matrix.language }}
+
+  npm-audit:
+    name: console dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+
+      # ci.yml passes --no-audit to `npm ci`, which is correct there — the audit
+      # output during an install is noise attached to the wrong job, and it
+      # cannot be given a threshold. It was also the only audit in the
+      # repository, so the flag amounted to "no dependency scanning at all".
+      # Here it is a job with a threshold and a schedule.
+      - run: npm ci --no-audit --no-fund
+        working-directory: console
+
+      # high, not critical. The console holds the operator bearer token and
+      # renders device data; a high-severity prototype-pollution or XSS in a
+      # transitive dependency is exactly the class that reaches it.
+      - name: npm audit
+        run: npm audit --audit-level=high
+        working-directory: console
+
+  trivy-config:
+    name: infrastructure misconfiguration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Scans the OpenTofu configuration and the Dockerfiles for the
+      # misconfigurations a human review misses on the fifteenth read: a bucket
+      # without encryption, a security group open to the world, a container
+      # running as root. `tofu validate` proves the configuration parses and its
+      # types line up; it says nothing at all about whether it is safe.
+      #
+      # exit-code 0: reported to the Security tab, not blocking. These findings
+      # need judgement — several of this stack's deliberate decisions (an
+      # internet-facing NLB, an open device CIDR default) will be flagged, and a
+      # blocking scan full of accepted risks teaches people to bypass it.
+      - name: trivy config scan
+        uses: aquasecurity/trivy-action@d2a0b60797ff03db6132bd4e2b293f9b37081297 # 0.33.1
+        with:
+          scan-type: config
+          scan-ref: .
+          format: sarif
+          output: trivy-config.sarif
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: upload results
+        uses: github/codeql-action/upload-sarif@f3712979fa5f215279b101dd0a2e3bdfb4353324 # v3
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config

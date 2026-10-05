@@ -1,0 +1,13 @@
+.DS_Store
+node_modules/
+.next/
+.terraform/
+.gradle/
+.venv/
+venv/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+.svelte-kit/
+.wrangler/
+.turbo/

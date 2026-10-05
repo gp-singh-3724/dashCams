@@ -1,0 +1,199 @@
+# JT/T 808-2019 + JT/T 1078-2016 baseline profile.
+#
+# This document encodes the STANDARDS ONLY. It contains no vendor guesses, and
+# it must never acquire any: every value here is traceable to a published
+# specification, and everything a specification does not define is left
+# explicitly unbound.
+#
+# The diff between a vendor profile and this baseline is therefore an exact,
+# generated list of everything that vendor has never documented. That list is
+# an engineering artefact and a commercial one at the same time — it is what
+# belongs in a transfer-agreement annexure.
+#
+# Status is `candidate`, not `published`: a baseline is a template to extend,
+# not a profile a device binds to directly.
+apiVersion: profile.dashcams.in/v1
+id: baseline/jt808-2019
+version: 1
+status: candidate
+
+# A baseline matches nothing. Matching is a vendor profile's job; an empty
+# match block here is deliberate so that the baseline can never accidentally
+# capture a real device.
+match: {}
+
+transport:
+  # The 2019 edition is mandated by all three requirement documents. Auto
+  # detection is still the default, because firmware mislabels its own edition
+  # often enough that the structural cross-check has to be allowed to win.
+  headerDialect: auto
+  # BCD[10] holds twenty digits. A fifteen-digit IMEI fits with five leading
+  # zeros; the 2013 BCD[6] field holds only twelve and cannot represent one at
+  # all, which is the structural reason 2019 is mandated.
+  terminalIdWidth: 10
+  # bcdTimezone is DELIBERATELY ABSENT, and must stay absent.
+  #
+  # The protocol carries no timezone, so the zone is a per-vendor, per-fleet
+  # measurement and never a standard. This document encodes the standards only.
+  # A value here would be inherited by every vendor profile that forgets to
+  # state its own, and a wrongly-converted timestamp is far worse than an
+  # unconverted one: it is plausibly correct, so nobody notices that every trip
+  # and every alarm is hours out.
+  #
+  # Compilation therefore requires an explicit bcdTimezone on any `published`
+  # profile — the only ones a real device binds to — so the omission here is a
+  # load-time error in the vendor profile rather than a silent default.
+  # The body-length field is ten bits wide.
+  maxBodyLen: 1023
+  subpackage:
+    # Vendors disagree on the grouping key; this is the more common form.
+    key: msgid_total
+    ttl: 30s
+    retransmit: true
+    # Bounded because an unbounded reassembly buffer is a memory-exhaustion
+    # vector reachable by any device on the shared APN.
+    maxGroups: 4
+    maxBytes: 65536
+  # JT/T 808 specifies GBK, not UTF-8.
+  strings: gbk
+  heartbeatInterval: 30s
+  authRequired: true
+
+media:
+  network: tcp
+  # No requirement document states a media port. 1078 is the conventional
+  # choice; the real value is carried in the live-view request anyway, so this
+  # is configuration rather than a constant.
+  port: 1078
+  # UNRESOLVED, and the single most damaging binding to guess wrong.
+  # JT/T 1078-2016 was written against 808-2013 (BCD[6]); pairing it with
+  # 808-2019 (BCD[10]) leaves this genuinely ambiguous, and the wrong choice
+  # desynchronises the media parser on the very first packet. `probe` resolves
+  # it by measurement instead of assumption.
+  terminalIdWidth: probe
+  payloadTypes:
+    98: h264
+    99: h265
+    6: g711a
+    7: g711u
+    8: g726
+    26: jpeg
+  # The standard maximum body size for a media packet.
+  maxBodyBytes: 950
+  # No channels: channel numbering is entirely vendor-defined and no
+  # requirement document states which number is which camera.
+  channels: []
+
+messages:
+  # Which uplink message answers which downlink one. The dispatcher correlates
+  # on this table rather than on hardcoded pairs, because vendors add and
+  # rename replies.
+  replies:
+    0x8103: [0x0001]
+    0x8104: [0x0104]
+    0x8105: [0x0001]
+    0x8106: [0x0104]
+    0x8107: [0x0107]
+    0x8108: [0x0108]
+    0x8201: [0x0201]
+    0x8801: [0x0805, 0x0001]
+    0x8802: [0x0802]
+    0x9101: [0x0001]
+    0x9102: [0x0001]
+    0x9201: [0x0001]
+    0x9202: [0x0001]
+    0x9205: [0x1205]
+    0x9206: [0x1206]
+    0x9207: [0x0001]
+
+  # Canonical command to the standard message that carries it over the data
+  # link. These are specification mappings, not vendor guesses.
+  commands:
+    set_resolution: 0x8103
+    set_bitrate: 0x8103
+    set_codec: 0x8103
+    set_server_endpoint: 0x8103
+    reboot: 0x8105
+    query_device_info: 0x8107
+    query_storage_health: 0x8104
+    capture_snapshot: 0x8801
+    set_snapshot_interval: 0x8103
+    start_live_stream: 0x9101
+    stop_live_stream: 0x9102
+    start_playback: 0x9201
+    control_playback: 0x9202
+    query_media_list: 0x9205
+    upload_media: 0x9206
+    upgrade_firmware: 0x8108
+
+alarms:
+  # The standard 0x0200 alarm bitfield. Bits the standard reserves or leaves
+  # vendor-defined are deliberately absent: an unmapped bit becomes a finding
+  # rather than a guess.
+  statusWord:
+    0: { code: sos, severity: critical }
+    1: { code: overspeed, severity: warning }
+    2: { code: fatigue_driving, severity: warning }
+    4: { code: gnss_module_fault, severity: warning }
+    5: { code: gnss_antenna_cut, severity: warning }
+    6: { code: gnss_antenna_short, severity: warning }
+    7: { code: main_power_under_voltage, severity: warning }
+    8: { code: main_power_cut, severity: critical }
+    11: { code: camera_fault, severity: critical }
+    18: { code: fatigue_driving, severity: warning }
+    19: { code: parking_timeout, severity: info }
+    20: { code: geofence_enter, severity: info }
+    27: { code: illegal_ignition, severity: critical }
+    28: { code: illegal_displacement, severity: warning }
+    29: { code: collision, severity: critical }
+    30: { code: rollover, severity: critical }
+
+# Standard location-report TLV extras. Identifiers at 0xE0 and above are
+# vendor-defined and are therefore absent here by design.
+extras:
+  0x01: { name: mileage, type: u32, scale: 0.1, unit: km }
+  0x02: { name: fuel, type: u16, scale: 0.1, unit: L }
+  0x03: { name: recorder_speed, type: u16, scale: 0.1, unit: kph }
+  0x04: { name: alarm_event_id, type: u16 }
+  0x25: { name: vehicle_signal_status, type: u32 }
+  0x2A: { name: io_status, type: u16 }
+  0x2B: { name: analog, type: u32 }
+  0x30: { name: rssi, type: u8 }
+  0x31: { name: satellites, type: u8 }
+
+capabilities:
+  channels: 0
+  codecs: [h264, h265]
+  # No requirement document states a bitrate range. Left wide deliberately;
+  # a vendor profile narrows it once real limits are known.
+  bitrateMinKbps: 64
+  bitrateMaxKbps: 8192
+  # All three documents cite five to thirty seconds for periodic capture.
+  snapshotIntervalMin: 5s
+  snapshotIntervalMax: 30s
+
+# The SMS channel is entirely vendor-proprietary: none of it appears in
+# JT/T 808. It exists because it is the only way to recover a device that
+# cannot reach the platform, which is exactly the situation after a bad
+# server-endpoint change.
+#
+# Every one of the eleven canonical SMS commands is listed as unsupported with
+# a reason. That is what makes the gap report exhaustive rather than
+# best-effort: compilation refuses any profile that leaves one unmentioned.
+sms:
+  commands:
+    set_resolution:      { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_server_endpoint: { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_codec:           { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    wake:                { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_bitrate:         { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    reboot:              { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    query_device_info:   { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    format_storage:      { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_cabin_privacy:   { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    capture_snapshot:    { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    query_dms_status:    { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+
+# A frame is never dropped for being unrecognised. Unknown message identifiers
+# and TLVs are preserved and filed as findings for promotion into a profile.
+unknownPolicy: record

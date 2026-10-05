@@ -1,0 +1,65 @@
+# Front + Cabin dashcam.
+#
+# The privacy-sensitive variant. Two things here are unique in the family and
+# both come straight from the requirement document:
+#
+#   - It documents NO wake command, so it has no sleep lifecycle. That is an
+#     explicit absence, not an omission, hence wakeCommand stays false.
+#   - The cabin camera must be remotely disableable for privacy compliance,
+#     which the program plan also requires as a shipped mitigation for driver
+#     and union resistance.
+#
+# It is also the only variant with a DMS status query, and the vendor has
+# defined no alert taxonomy for it whatsoever.
+apiVersion: profile.dashcams.in/v1
+id: vendor/front-cabin
+version: 1
+extends: baseline/jt808-2019
+status: published
+variant: front_cabin
+
+match:
+  terminalModel: ["DC-FC*"]
+
+transport:
+  # UNVERIFIED against real hardware, and stated here rather than inherited.
+  #
+  # The fleet runs in India, so Asia/Kolkata is the only zone that can be right
+  # for these vehicles — but this firmware is Chinese and commonly emits Beijing
+  # time (UTC+8) wherever the vehicle actually is, and no capture has yet
+  # confirmed which zone this variant's BCD timestamps carry. The value is
+  # therefore a stated assumption, not a measurement: confirm it against a
+  # capture before deployment, because a wrong zone shifts every trip and every
+  # alarm by 2h30m in a way that still looks plausible.
+  #
+  # It is spelled out in every vendor profile on purpose. The baseline supplies
+  # no bcdTimezone, so an omission here fails compilation instead of silently
+  # inheriting somebody else's guess.
+  bcdTimezone: Asia/Kolkata
+
+media:
+  channels:
+    - { id: 1, role: front, streams: [main, sub], audio: true, maxResolution: 1080p }
+    - { id: 2, role: cabin, streams: [main, sub], audio: true, privacyCapable: true, maxResolution: 1080p }
+
+capabilities:
+  channels: 2
+  cabinPrivacy: true
+  # wakeCommand is deliberately absent: this variant documents no sleep cycle.
+  snapshotTrigger: true
+  dmsStatus: true
+  codecs: [h264, h265]
+
+sms:
+  commands:
+    set_resolution:      { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_server_endpoint: { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_codec:           { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    wake:                { unsupported: true, reason: variant documents no sleep mode }
+    set_bitrate:         { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    reboot:              { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    query_device_info:   { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    format_storage:      { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_cabin_privacy:   { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    capture_snapshot:    { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    query_dms_status:    { unsupported: true, reason: vendor has defined no DMS alert taxonomy }

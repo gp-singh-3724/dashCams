@@ -1,0 +1,56 @@
+# Front-only dashcam: single road-view channel.
+#
+# Extends the 2019 baseline. Every value below is a per-variant fact taken from
+# the requirement document; anything the vendor never documented stays
+# unsupported so it appears in the gap report.
+apiVersion: profile.dashcams.in/v1
+id: vendor/front
+version: 1
+extends: baseline/jt808-2019
+status: published
+variant: front
+
+match:
+  # Narrow deliberately: "DC-F*" would also match DC-FR300 and DC-FC200,
+  # and the resolver refuses to guess between equally specific matches.
+  terminalModel: ["DC-F1*"]
+
+transport:
+  # UNVERIFIED against real hardware, and stated here rather than inherited.
+  #
+  # The fleet runs in India, so Asia/Kolkata is the only zone that can be right
+  # for these vehicles — but this firmware is Chinese and commonly emits Beijing
+  # time (UTC+8) wherever the vehicle actually is, and no capture has yet
+  # confirmed which zone this variant's BCD timestamps carry. The value is
+  # therefore a stated assumption, not a measurement: confirm it against a
+  # capture before deployment, because a wrong zone shifts every trip and every
+  # alarm by 2h30m in a way that still looks plausible.
+  #
+  # It is spelled out in every vendor profile on purpose. The baseline supplies
+  # no bcdTimezone, so an omission here fails compilation instead of silently
+  # inheriting somebody else's guess.
+  bcdTimezone: Asia/Kolkata
+
+media:
+  channels:
+    - { id: 1, role: front, streams: [main, sub], audio: true, maxResolution: 1080p }
+
+capabilities:
+  channels: 1
+  wakeCommand: true        # this variant documents a sleep lifecycle
+  codecs: [h264, h265]
+
+sms:
+  commands:
+    set_resolution:      { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_server_endpoint: { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_codec:           { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    wake:                { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    set_bitrate:         { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    reboot:              { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    query_device_info:   { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    format_storage:      { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    # Front-only has no cabin camera and no driver monitoring.
+    set_cabin_privacy:   { unsupported: true, reason: variant has no cabin camera }
+    capture_snapshot:    { unsupported: true, reason: vendor has not supplied the SMS dictionary }
+    query_dms_status:    { unsupported: true, reason: variant has no driver monitoring }

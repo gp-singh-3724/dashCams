@@ -1,0 +1,163 @@
+# Local development stack for the dashcam telematics platform.
+#
+# This brings up everything needed to run a device fleet end to end on one
+# machine: the two servers, the data services they will use, and a simulator to
+# drive them. It is deliberately the same shape as the production topology so
+# that "works locally" means something.
+#
+#   docker compose up -d          bring up the platform
+#   docker compose --profile load up simulator   drive 200 simulated devices
+#   docker compose logs -f gateway
+#
+# Note the two planes are separate services with separate ports and separate
+# scaling. That split is the central architectural decision: the control plane
+# is tens of thousands of idle sockets and almost no bandwidth, the media plane
+# is a few saturated sockets and almost all of it.
+
+name: dashcam-platform
+
+services:
+  # --- Data services -------------------------------------------------------
+
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+      POSTGRES_DB: platform
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    # Session directory and the last-known-position cache. Never a source of
+    # truth, so persistence is deliberately off.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    image: nats:2-alpine
+    # JetStream carries canonical events to the persister, the alarm processor
+    # and the console, and carries commands back to the gateway node holding a
+    # given device's socket.
+    command: ["-js", "-m", "8222"]
+    ports: ["4222:4222", "8222:8222"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    # Stands in for S3-compatible Indian object storage. Clips and archived
+    # frames land here; storage tiering is what keeps the cloud bill viable.
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: platform
+      MINIO_ROOT_PASSWORD: platform123
+    ports: ["9000:9000", "9001:9001"]
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # --- Platform ------------------------------------------------------------
+
+  gateway:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.gateway
+    command:
+      - "-addr=:7808"
+      - "-profiles=/profiles"
+      - "-log-format=json"
+      - "-stats-interval=30s"
+      # Without -dsn the gateway runs entirely in memory and every device
+      # credential is lost on restart. A device registers exactly once in its
+      # life and never asks again, so that is unrecoverable without physically
+      # visiting each vehicle — which is why it is wired here rather than left
+      # to whoever remembers the flag.
+      - "-dsn=postgres://platform:platform@postgres:5432/platform?sslmode=disable"
+      - "-nats=nats://nats:4222"
+      - "-node-id=gateway-1"
+    ports:
+      # In production this port sits behind a load balancer with a permanent
+      # address: device firmware commonly resolves only a dotted quad and
+      # caches it, so the gateway's address is effectively burned into the
+      # fleet once devices ship.
+      - "7808:7808"
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      nats: {condition: service_healthy}
+    restart: unless-stopped
+
+  media:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.media
+    command:
+      - "-http=:8080"
+      - "-ingest-addr=:1078"
+      # Without -nats the media plane keeps its streams to itself: the console
+      # can only poll, and the gateway has no way to learn which node holds a
+      # stream when it needs to name one in a 0x9101 live-video command.
+      - "-nats=nats://nats:4222"
+      - "-node-id=media-1"
+      # What a device is told to dial, and what a viewer fetches from. These are
+      # the compose-network names; in a real deployment they are the media load
+      # balancer's address.
+      - "-advertise-host=media"
+      - "-advertise-url=http://localhost:8080"
+      # Compose is a bring-up rig, so it records everything to a volume. In
+      # production recording is started per stream; see the media README.
+      - "-record-dir=/recordings"
+      - "-record-all"
+    volumes:
+      - recordings:/recordings
+    ports:
+      - "1078:1078"   # devices dial in here, named in the 0x9101 request
+      - "8080:8080"   # viewers pull HTTP-FLV and fMP4 from here
+    depends_on:
+      nats: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    restart: unless-stopped
+
+  # --- Load driver ---------------------------------------------------------
+
+  simulator:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.tools
+    # Off by default; started explicitly with --profile load so that bringing
+    # up the platform does not silently generate traffic.
+    profiles: ["load"]
+    command:
+      - "-addr=gateway:7808"
+      - "-devices=200"
+      - "-report=5s"
+      - "-heartbeat=30s"
+      - "-ramp=20s"
+      - "-personality=mixed"
+    depends_on:
+      - gateway
+
+volumes:
+  recordings:
+  pgdata:
+  miniodata:

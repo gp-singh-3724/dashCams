@@ -1,0 +1,285 @@
+/* A deliberately plain, dense, dark surface. This is an engineering console
+   read next to a hex dump, not a product UI: legibility of numbers and stable
+   column positions matter more than styling. */
+:root {
+  --bg: #0e1116;
+  --panel: #161b22;
+  --border: #2d333b;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #58a6ff;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --bad: #f85149;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.wrap { max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+header.top {
+  border-bottom: 1px solid var(--border);
+  padding: 14px 24px;
+  display: flex;
+  gap: 24px;
+  align-items: baseline;
+}
+header.top h1 { font-size: 15px; margin: 0; font-weight: 600; }
+header.top nav { display: flex; gap: 16px; }
+header.top .spacer { flex: 1; }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.panel h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.stat { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+.stat .n { font: 600 22px/1.2 var(--mono); }
+.stat .k { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12.5px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+tbody tr:hover { background: #1c2128; }
+
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); }
+
+.feed { font-family: var(--mono); font-size: 12px; max-height: 460px; overflow-y: auto; }
+.feed .row { padding: 4px 0; border-bottom: 1px solid #21262d; display: flex; gap: 10px; }
+.feed .row .kind { width: 84px; color: var(--accent); }
+.feed .row .dev { width: 130px; color: var(--muted); }
+
+.empty { color: var(--muted); padding: 24px; text-align: center; }
+.err { color: var(--bad); padding: 12px; font-family: var(--mono); font-size: 12px; }
+
+/* Live video. The frame is fixed-ratio and black so a stream that has not
+   started yet occupies the same space as one that has: a viewer that resizes
+   the page every time a device starts publishing is unusable on a wall
+   display. */
+.video-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.video-frame video { display: block; width: 100%; height: 100%; background: #000; }
+
+.video-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(14, 17, 22, .82);
+  /* The native controls must stay clickable underneath the overlay. */
+  pointer-events: none;
+}
+.video-overlay .overlay-title { margin: 0; font: 600 13px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+.video-overlay .overlay-body { margin: 0; max-width: 52ch; }
+.video-overlay .overlay-hint { margin: 0; max-width: 62ch; color: var(--muted); font-size: 12.5px; }
+
+.status-line { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-family: var(--mono); font-size: 12px; }
+.status-line .spacer { flex: 1; }
+
+.note { margin: 10px 0 0; font-size: 12.5px; }
+
+.btn {
+  background: #21262d;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.btn:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+tbody tr.selected { background: #1c2128; box-shadow: inset 2px 0 0 var(--accent); }
+
+/* ---------------------------------------------------------------------------
+   Packet inspector.
+
+   Column positions are fixed in `ch` units rather than allowed to size to
+   content: a hex dump is read by scanning down a column, and a dump whose
+   columns shift between rows or between frames cannot be scanned at all.
+   --------------------------------------------------------------------------- */
+
+.intro p { margin: 0; color: var(--muted); max-width: 88ch; }
+
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.toolbar .spacer { flex: 1; }
+.toolbar .pick { color: var(--muted); }
+.toolbar select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font: 12px var(--mono);
+  max-width: 44ch;
+}
+.toolbar select:disabled { opacity: .45; }
+.btn.on { border-color: var(--ok); color: var(--ok); }
+.btn.accent { border-color: var(--accent); color: var(--accent); }
+.btn.danger { border-color: var(--bad); color: var(--bad); }
+
+.inspect { display: grid; grid-template-columns: minmax(340px, 34%) 1fr; gap: 16px; align-items: start; }
+.inspect > .panel { margin-bottom: 0; min-width: 0; }
+@media (max-width: 1180px) { .inspect { grid-template-columns: 1fr; } }
+
+/* --- shared listbox ------------------------------------------------------ */
+
+.listbox {
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 520px;
+  overflow-y: auto;
+}
+.listbox .opt {
+  display: grid;
+  gap: 0 10px;
+  padding: 5px 9px;
+  border-bottom: 1px solid #21262d;
+  box-shadow: inset 3px 0 0 transparent;
+  cursor: default;
+}
+.listbox .opt:last-child { border-bottom: none; }
+.listbox .opt.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+.listbox .opt:not(.head):hover { background: #1c2128; }
+.listbox .opt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.listbox .opt[aria-selected="true"] { background: #1f6feb26; box-shadow: inset 3px 0 0 var(--accent); }
+.listbox .opt.hot { background: #1f6feb33; }
+.listbox .num { text-align: right; font-variant-numeric: tabular-nums; }
+.listbox .val { color: var(--text); overflow-wrap: anywhere; }
+
+/* A frame the decoder could not read is the highest-value row on the page, so
+   it is marked on three channels at once — bar, tint and a spelled-out reason —
+   and stays marked whether or not it is the selected row. */
+.listbox .opt.broken { background: #f8514914; box-shadow: inset 3px 0 0 var(--bad); }
+.listbox .opt.broken[aria-selected="true"] { background: #f8514928; }
+.listbox .opt.orphan { box-shadow: inset 3px 0 0 var(--bad); }
+
+.listbox.frames .opt { grid-template-columns: 1.5ch 9.5em minmax(0, 1fr) 4.5em 4.5em; }
+.listbox.frames .msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listbox.frames .dir { color: var(--muted); }
+.listbox.frames .why { grid-column: 1 / -1; padding-top: 2px; white-space: normal; font-size: 11.5px; }
+
+.listbox.trace .opt { grid-template-columns: minmax(0, 1.7fr) 3.5em 3em 5.5em minmax(0, 2fr); }
+.listbox.trace .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listbox.trace .lock { color: var(--warn); }
+.listbox.trace .orphan-note { grid-column: 1 / -1; padding-top: 2px; font-size: 11.5px; }
+
+.listbox.findings .opt { grid-template-columns: 4.5em minmax(0, 1fr) minmax(0, 2fr); }
+
+/* --- hex dump ------------------------------------------------------------ */
+
+.hexdump {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+  padding: 8px 0;
+  white-space: nowrap;
+}
+.hexdump:focus-visible { outline: none; }
+.hexdump .hrow { display: flex; gap: 2.5ch; align-items: baseline; }
+.hexdump .off { color: var(--muted); width: 4ch; flex: none; user-select: none; }
+.hexdump .pane { display: flex; flex: none; }
+/* The byte groups of eight are the convention every dump tool shares; the eye
+   uses them to count offsets without reading the offset column. */
+.hexdump .pane .b:nth-child(8n + 1):not(:first-child) { margin-left: 1ch; }
+.hexdump .b {
+  display: inline-block;
+  width: 2.6ch;
+  text-align: center;
+  border-radius: 2px;
+  cursor: default;
+}
+.hexdump .ascii .b { width: 1.2ch; }
+.hexdump .b.pad { visibility: hidden; }
+.hexdump .b.delim { color: var(--muted); }
+.hexdump .b.mask { color: var(--muted); }
+.hexdump .b.violation { color: var(--bad); font-weight: 600; }
+.hexdump .b.find { box-shadow: inset 0 -2px 0 var(--warn); }
+.hexdump .b.sel { background: #1f6feb44; }
+.hexdump .b.hl { background: var(--accent); color: var(--bg); }
+.hexdump .b:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }
+
+/* --- frame detail -------------------------------------------------------- */
+
+.detail h3 {
+  margin: 20px 0 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+  font-weight: 500;
+}
+.detail section:first-of-type h3 { margin-top: 12px; }
+.detail .hint { display: block; text-transform: none; letter-spacing: 0; font-size: 11px; margin-top: 3px; }
+.detail .decode-error { border: 1px solid var(--bad); border-radius: 6px; background: #f8514914; white-space: normal; }
+
+.meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0; }
+.meta .meta-item { min-width: 0; }
+.meta dt { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+.meta dd { margin: 2px 0 0; font: 12.5px var(--mono); overflow-wrap: anywhere; }
+
+/* --- credential reveal --------------------------------------------------- */
+
+.credential { margin-top: 10px; }
+.credential-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  margin-top: 8px;
+}
+.credential-row.armed { display: block; border-color: var(--warn); background: #d2992212; }
+.credential-row.armed p { margin: 0 0 8px; max-width: 78ch; }
+.credential-row.live { border-color: var(--bad); background: #f8514914; }
+.credential-actions { display: flex; gap: 8px; }
